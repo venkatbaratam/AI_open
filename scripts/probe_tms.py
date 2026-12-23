@@ -1,14 +1,13 @@
 """Check the pilot sandbox's read endpoints without printing shipment data."""
 
-import json
 import os
 import sys
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.parse import quote
-from urllib.request import Request, urlopen
 
-BASE_URL = "https://d2fx6o52qv8n2b.cloudfront.net/v1"
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.tms import TMSClient, TMSError
 
 
 def read_key() -> str:
@@ -26,37 +25,27 @@ def read_key() -> str:
 
 
 def main() -> None:
-    key = read_key()
-
-    def get(path: str) -> dict:
-        request = Request(BASE_URL + path, headers={"Authorization": f"Bearer {key}"})
-        with urlopen(request, timeout=20) as response:
-            return json.load(response)
-
-    page = get("/ndr?status=open&page=1&per_page=50")
+    client = TMSClient(read_key())
+    page = client.ndr_page()
     events = page["data"]
     print(f"Open NDRs: {page['total']} | First page: {len(events)} | Next: {page['next_page']}")
     if not events:
         sys.exit("No open NDRs available to check shipment lookup.")
 
     event = events[0]
-    awb = quote(event["awb"], safe="")
-    matches = get(f"/ndr?awb={awb}")["data"]
-    if len(matches) != 1 or matches[0]["ndr_id"] != event["ndr_id"]:
+    awb = event["awb"]
+    match = client.get_ndr(awb)
+    if match is None or match["ndr_id"] != event["ndr_id"]:
         sys.exit("AWB lookup did not return the expected NDR.")
     print("AWB lookup: matched one NDR")
 
-    shipment = get(f"/shipments/{awb}")
+    shipment = client.shipment(awb)
     if shipment["awb"] != event["awb"] or not isinstance(shipment["timeline"], list):
         sys.exit("Unexpected shipment or timeline.")
     print(f"Shipment status: {shipment['status']} | Timeline events: {len(shipment['timeline'])}")
 
     pincode = event["address"]["pincode"]
-    area = get("/pincodes/" + quote(pincode, safe=""))
-    if area["pincode"] != pincode or not all(
-        isinstance(area[field], bool) for field in ("valid", "serviceable")
-    ):
-        sys.exit("Unexpected pincode response.")
+    area = client.pincode(pincode)
     print(f"Pincode valid: {area['valid']} | Serviceable: {area['serviceable']}")
     print("PASS - read-only TMS probe")
 
@@ -64,11 +53,7 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except HTTPError as error:
-        if error.code == 429:
-            sys.exit(f"Rate limited. Retry-After: {error.headers.get('Retry-After', 'unspecified')}")
-        sys.exit(f"TMS returned HTTP {error.code}.")
-    except (URLError, TimeoutError):
-        sys.exit("Unable to reach the TMS sandbox.")
+    except TMSError as error:
+        sys.exit(str(error))
     except (KeyError, TypeError, ValueError):
         sys.exit("Unexpected sandbox response format.")

@@ -29,11 +29,35 @@ the [sandbox](https://d2fx6o52qv8n2b.cloudfront.net/) and set
 .\.venv\Scripts\python.exe .\scripts\probe_tms.py
 ```
 
-The probe makes four GET requests using the first open NDR. It checks the
+The probe uses the TMS client to make four GET requests before retries. It checks the
 paginated feed, lookup by AWB, shipment timeline and pincode response. A
 non-serviceable pincode is a valid response. No shipment is changed.
-On HTTP 429, wait for the reported retry interval. On a transient 5xx, wait
-a few seconds before rerunning the probe.
+
+## Test the TMS client offline
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Tests use simulated HTTP responses and isolated SQLite files. They exercise
+pagination, rate limits, retries, shipment actions and recovery when a
+successful booking loses its response. They do not use your tenant key.
+
+## Use the client safely
+
+- `app/tms.py` accepts a key per client. All clients using the same key in one
+  Python process share a rolling 30-request limit per minute. Run a single
+  worker for the pilot. Each retry counts toward the limit.
+- The client makes up to four attempts for connection errors, HTTP 429 and
+  5xx responses. It honors `Retry-After` and otherwise waits 1, 2 and 4 seconds.
+- Give each confirmed action a stable `intent_id`. Reuse that ID and the
+  original arguments when retrying, including after restart. A different
+  action needs a new ID. The client commits the request and its idempotency
+  key to `data/tms.sqlite3` before posting. Keep this private directory on
+  persistent storage because requests can contain customer addresses.
+- The client treats HTTP 200, 201 and 204 as successful writes. A timeout
+  or other unconfirmed response must leave the customer outcome pending.
+  A successful write alone does not establish that delivery succeeded.
 
 ## Project layout
 
