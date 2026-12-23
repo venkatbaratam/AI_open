@@ -18,6 +18,23 @@ py -3.12 -m venv .venv
 The setup uses the environment's Python directly, so activation is optional.
 There are no third-party application dependencies yet.
 
+## Check the TMS sandbox
+
+Use the existing local tenant. On a fresh checkout, obtain a tenant key from
+the [sandbox](https://d2fx6o52qv8n2b.cloudfront.net/) and set
+`TMS_API_KEY` in your environment or in a local `.env` file as
+`TMS_API_KEY=your_key_here`.
+
+```powershell
+.\.venv\Scripts\python.exe .\scripts\probe_tms.py
+```
+
+The probe makes four GET requests using the first open NDR. It checks the
+paginated feed, lookup by AWB, shipment timeline and pincode response. A
+non-serviceable pincode is a valid response. No shipment is changed.
+On HTTP 429, wait for the reported retry interval. On a transient 5xx, wait
+a few seconds before rerunning the probe.
+
 ## Project layout
 
 - `app/` holds the application code.
