@@ -28,14 +28,18 @@ _TERMS = frozenset("""
     today tomorrow day after the in morning afternoon evening only instead
     yes correct confirm confirmed okay ok no not never don't cannot can't cancel
     aaj kal parso parson subah dopahar dopehar shaam sham ko bhejo kar do
-    haan ha ji nahi nahin mat
-    आज कल परसों सुबह दोपहर शाम को भेजो कर दो हाँ हां सही नहीं मत
-    இன்று நாளை மறுநாள் காலை மதியம் மாலை அனுப்புங்கள் ஆம் சரி இல்லை வேண்டாம்
+    haan ha ji nahi nahin mat tha thi theek hai chahiye bhej
+    आज कल परसों सुबह दोपहर शाम को भेजो कर दो हाँ हां सही नहीं मत चाहिए दीजिए
+    இன்று நாளை மறுநாள் காலை மதியம் மாலை அனுப்புங்கள் ஆம் சரி இல்லை வேண்டாம் வேண்டும் வாருங்கள்
 """.split())
 
 _INSTRUCTION = """Classify a delivery scheduling reply from its retained words.
 Return reschedule for a requested day or slot. Today is 0, tomorrow is 1,
-day after tomorrow is 2. Return null for each missing or ambiguous detail.
+day after tomorrow is 2. For a future request, kal/कल/நாளை means tomorrow,
+and parso/परसों/நாளை மறுநாள் means the day after tomorrow.
+Subah/सुबह/காலை is morning, dopahar/दोपहर/மதியம் is afternoon,
+and shaam/शाम/மாலை is evening. A past absence (nahi tha) does not
+negate a later request. Return null for each missing or ambiguous detail.
 Do not infer a time from a YES or NO. Confirm requires explicit agreement.
 Use decline for an explicit negative reply, unclear for ambiguous wording.
 Never treat a negated slot as a request for that slot. Do not perform actions."""
@@ -78,9 +82,11 @@ async def interpret_schedule(message: str, client: httpx.AsyncClient) -> Schedul
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             headers={"x-goog-api-key": key},
             json=body,
-            timeout=20,
+            timeout=httpx.Timeout(20, connect=10, read=45),
             follow_redirects=False,
         )
+    except httpx.TimeoutException:
+        raise GeminiError("Gemini request timed out.") from None
     except httpx.RequestError:
         raise GeminiError("Gemini connection failed.") from None
     if response.status_code != 200:

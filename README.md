@@ -93,6 +93,29 @@ is eligible, confirm delivery or call the TMS.
 The extractor keeps only recognized scheduling words, which can omit
 unfamiliar phrasing. It handles a standalone STOP locally.
 
+## Check multilingual rescheduling
+
+Openings for unreachable customers and requests for later delivery use
+the NDR's `customer.preferred_language`. If it is missing, the customer can
+reply directly in English, Hinglish, Hindi or Tamil. The chat follows
+recognizable language changes and remembers an explicit choice such as
+`Hindi` or `தமிழ்`. Only the customer-facing slot is translated. The TMS
+still receives `morning`, `afternoon` or `evening`.
+
+Check the four languages, corrections, opt-out and restart behavior offline
+with simulated Gemini and TMS responses.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_conversation tests.test_eval_api -v
+```
+
+For a separate live extraction check, run the following command. It sends
+one synthetic example per language to Gemini and makes no TMS requests.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.probe_gemini --multilingual
+```
+
 ## Check conversation memory offline
 
 ```powershell
@@ -108,7 +131,6 @@ The tests simulate Gemini and the TMS. They cover duplicate replies, a lost
 write response, a date expiring at midnight, and STOP during rescheduling.
 After an uncertain write, another YES retries the same request. STOP pauses
 outreach immediately, including when registering the opt-out fails.
-This module currently uses English prompts.
 
 ## Run the competition evaluation endpoints
 

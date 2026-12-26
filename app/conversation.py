@@ -13,29 +13,41 @@ import httpx
 from pydantic import BaseModel
 
 from app.gemini import GeminiError, interpret_schedule, is_stop
+from app.languages import Language, language_choice, preferred_language, render, reply_language
 from app.tms import TMSClient, TMSError, ist_today, valid_reattempt_day
 
 
 class State(BaseModel):
+    language: Language | None = None
     stage: Literal["collecting", "confirming", "pending", "booked",
                    "opt_out_pending", "opted_out"] = "collecting"
     day: date | None = None
     slot: Literal["morning", "afternoon", "evening"] | None = None
 
+    def say(self, key: str) -> str:
+        return render(self.language, key, day=self.day, slot=self.slot)
+
     def prompt(self) -> str | None:
         if self.stage in ("opt_out_pending", "opted_out"):
             return None
-        if self.stage == "pending":
-            return "Your booking is still unconfirmed. Reply YES to check the same request."
-        if self.stage == "booked":
-            return f"Your delivery is scheduled for {self.day} in the {self.slot}."
-        if self.stage == "confirming":
-            return f"Delivery on {self.day} in the {self.slot}. Reply YES to confirm or suggest a change."
+        if self.stage != "collecting":
+            return self.say(self.stage)
         if self.day:
-            return f"For {self.day}, would you prefer morning, afternoon or evening?"
+            return self.say("ask_slot")
         if self.slot:
-            return f"Which day would you like for {self.slot} delivery?"
-        return "Which day and slot work for delivery? Choose morning, afternoon or evening."
+            return self.say("ask_day")
+        return self.say("ask")
+
+    def opening(self, reason: str | None) -> str | None:
+        if self.stage != "collecting" or self.day or self.slot:
+            return self.prompt()
+        parts = []
+        if reason in ("CUSTOMER_NOT_REACHABLE", "FUTURE_DELIVERY_REQUESTED"):
+            parts.append(self.say(reason))
+        parts.append(self.say("ask"))
+        if self.language is None:
+            parts.append("Reply in English, Hinglish, हिंदी or தமிழ்.")
+        return " ".join(parts)
 
 
 # Check the entire original reply. A model prediction alone cannot authorize a write.
@@ -60,22 +72,24 @@ class RescheduleChat:
                 )
             """)
 
-    def start(self, awb: str, ndr_id: str) -> tuple[str, str | None]:
+    def start(self, awb: str, ndr_id: str, *, language: str | None = None,
+              reason: str | None = None) -> tuple[str, str | None]:
         """A repeated poll for the same NDR resumes its existing state."""
         if not awb.strip() or not ndr_id.strip():
             raise ValueError("Shipment and NDR identifiers are required.")
+        initial = State(language=preferred_language(language))
         with closing(sqlite3.connect(self.tms.db_path)) as db, db:
             db.execute("""
                 INSERT INTO conversations (id, scope, ndr_id, awb, state)
                 VALUES (?, ?, ?, ?, ?) ON CONFLICT(scope, ndr_id) DO NOTHING
-            """, (uuid4().hex, self.tms.tenant_scope, ndr_id, awb, State().model_dump_json()))
+            """, (uuid4().hex, self.tms.tenant_scope, ndr_id, awb, initial.model_dump_json()))
             cid, saved_awb, data = db.execute(
                 "SELECT id, awb, state FROM conversations WHERE scope=? AND ndr_id=?",
                 (self.tms.tenant_scope, ndr_id),
             ).fetchone()
         if saved_awb != awb:
             raise ValueError("Shipment mismatch for this NDR.")
-        return cid, State.model_validate_json(data).prompt()
+        return cid, State.model_validate_json(data).opening(reason)
 
     def _read(self, cid: str):
         with closing(sqlite3.connect(self.tms.db_path)) as db:
@@ -96,27 +110,32 @@ class RescheduleChat:
             if state.stage == "opted_out":
                 return None
             if is_stop(text) or state.stage == "opt_out_pending":
-                await asyncio.to_thread(self._save, cid, State(stage="opt_out_pending"))
+                stopped = State(stage="opt_out_pending", language=state.language)
+                await asyncio.to_thread(self._save, cid, stopped)
                 try:
                     await asyncio.to_thread(self.tms.opt_out, awb, intent_id=f"{cid}:stop")
                 except TMSError:
                     return None
-                await asyncio.to_thread(self._save, cid, State(stage="opted_out"))
-                return "You’ve been opted out of delivery messages." if is_stop(text) else None
+                stopped.stage = "opted_out"
+                await asyncio.to_thread(self._save, cid, stopped)
+                return stopped.say("stopped") if is_stop(text) else None
             if state.stage == "booked":
                 return None
 
+            choice = language_choice(text)
+            language = choice or reply_language(text, state.language)
+            changed = language != state.language
+            state.language = language
             answer = re.sub(r"[\s,!.।]+", " ", text.casefold()).strip()
             if answer in _YES and state.stage in ("confirming", "pending"):
                 return await self._book(cid, awb, state)
-            if state.stage == "pending":
+            if choice or state.stage == "pending" or answer in _YES:
+                if changed:
+                    await asyncio.to_thread(self._save, cid, state)
                 return state.prompt()
             if answer in _NO:
-                await asyncio.to_thread(self._save, cid, State())
-                return "No change made. Which day and slot would you prefer?"
-            if answer in _YES:
-                return state.prompt()
-
+                await asyncio.to_thread(self._save, cid, State(language=language))
+                return state.say("declined")
             try:
                 proposal = await interpret_schedule(text, self.http)
             except GeminiError:
@@ -125,8 +144,8 @@ class RescheduleChat:
                 proposal.day_offset is None and proposal.slot is None
             ):
                 # An unrecognized correction must not leave an old booking confirmable.
-                await asyncio.to_thread(self._save, cid, State())
-                return "I couldn’t verify that change. Please repeat the day and slot."
+                await asyncio.to_thread(self._save, cid, State(language=language))
+                return state.say("unclear")
 
             today = ist_today()
             if proposal.slot:
@@ -143,13 +162,13 @@ class RescheduleChat:
             return state.prompt()
 
     async def _ask_new_day(self, cid: str, state: State) -> str:
-        await asyncio.to_thread(self._save, cid, State(slot=state.slot))
-        return "Please choose today or one of the next three days, excluding Sunday."
+        await asyncio.to_thread(self._save, cid, State(slot=state.slot, language=state.language))
+        return state.say("invalid")
 
     async def _book(self, cid: str, awb: str, state: State) -> str:
         if not state.day or not state.slot or not valid_reattempt_day(state.day, ist_today()):
             if state.stage == "pending":
-                return "Your earlier request is unconfirmed and needs review."
+                return state.say("review")
             return await self._ask_new_day(cid, state)
         state.stage = "pending"
         await asyncio.to_thread(self._save, cid, state)

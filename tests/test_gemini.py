@@ -61,6 +61,23 @@ class GeminiTests(unittest.IsolatedAsyncioTestCase):
             await self.interpret("tomorrow")
         self.assertFalse(self.requests)
 
+    async def test_read_timeout_is_safe_and_does_not_retry(self):
+        def timeout(request):
+            self.requests.append(request)
+            raise httpx.ReadTimeout("private timeout detail")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(timeout)) as client:
+            with self.assertRaisesRegex(GeminiError, "^Gemini request timed out\\.$"):
+                await interpret_schedule("कल शाम", client)
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_multilingual_scheduling_terms_exclude_customer_details(self):
+        for words in ("कल शाम", "நாளை மறுநாள் மாலை", "parso subah"):
+            with self.subTest(words=words):
+                await self.interpret(f"Ravi 9876543210 14 Sample Road {words}")
+                payload = json.loads(self.requests[-1].content)
+                self.assertEqual(payload["contents"][0]["parts"][0]["text"], words)
+
     async def test_rejects_malformed_results_and_model_opt_out(self):
         for text in [
             "invalid",

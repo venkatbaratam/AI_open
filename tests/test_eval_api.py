@@ -80,6 +80,46 @@ class EvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(START, (await disabled.get("/openapi.json")).json()["paths"])
         self.tms.assert_not_called()
 
+    async def test_language_from_ndr_and_customer_across_both_endpoints(self):
+        cases = [
+            ("en", "couldn’t reach", "Tomorrow evening", "evening", "Yes, correct", "scheduled"),
+            ("hinglish", "baat nahi", "Kal shaam ko", "shaam", "Haan sahi hai", "ho gayi"),
+            ("hi", "संपर्क", "कल शाम", "शाम", "हाँ, सही है", "तय हो गई"),
+            ("ta", "தொடர்புகொள்ள", "நாளை மாலை", "மாலை", "ஆம், சரி", "உறுதி செய்யப்பட்டது"),
+        ]
+        for language, intro, request, slot, yes, done in cases:
+            with self.subTest(language=language):
+                item = json.loads(ndr()[2])["data"][0]
+                item["ndr_id"] = f"test-{language}"
+                item["customer"] = {"preferred_language": language}
+                self.tms.return_value = (200, None, json.dumps({"data": [item]}).encode())
+                opened = await self.start()
+                cid = opened["conversation_id"]
+                self.assertIn(intro, opened["messages"][0]["text"])
+                self.tms.reset_mock()
+                proposed = (await self.message(cid, request))[0]["text"]
+                self.assertIn("2026-12-26", proposed)
+                self.assertIn(slot, proposed)
+                self.tms.assert_not_called()
+                self.tms.return_value = (200, None, b"{}")
+                result = (await self.message(cid, yes))[0]["text"]
+                self.assertIn(done, result)
+                self.assertIn(slot, result)
+                self.tms.assert_called_once()
+                self.assertEqual(json.loads(self.tms.call_args.args[2])["slot"], "evening")
+
+    async def test_unknown_language_can_reply_directly_in_tamil(self):
+        item = json.loads(ndr()[2])["data"][0]
+        item.update(customer={"preferred_language": None}, reason_code="FUTURE_DELIVERY_REQUESTED")
+        self.tms.return_value = (200, None, json.dumps({"data": [item]}).encode())
+        opened = await self.start()
+        self.assertIn("later delivery", opened["messages"][0]["text"])
+        self.assertIn("தமிழ்", opened["messages"][0]["text"])
+        result = await self.message(opened["conversation_id"], "நாளை மாலை")
+        self.assertIn("மாலை", result[0]["text"])
+        self.assertEqual(self.model_calls, 1)
+        self.tms.assert_called_once()
+
     async def test_contract_waits_for_the_confirmed_write(self):
         opened = await self.start()
         self.assertEqual(set(opened["messages"][0]), {"text"})

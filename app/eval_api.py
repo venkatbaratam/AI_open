@@ -70,7 +70,11 @@ def start_conversation(body: StartRequest, request: Request) -> Started:
 
     chat = RescheduleChat(tms, request.app.state.gemini_http)
     try:
-        cid, opening = chat.start(body.awb, ndr_id)
+        customer = ndr.get("customer")
+        language = customer.get("preferred_language") if isinstance(customer, dict) else None
+        cid, opening = chat.start(
+            body.awb, ndr_id, language=language, reason=ndr.get("reason_code")
+        )
     except ValueError:
         raise HTTPException(502, "Inconsistent shipment and NDR.") from None
     request.app.state.chats[cid] = chat

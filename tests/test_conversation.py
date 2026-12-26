@@ -101,10 +101,13 @@ class ConversationTests(unittest.IsolatedAsyncioTestCase):
         self.send.side_effect = [TimeoutError()] * 4 + [(200, None, b"{}")]
         with patch("app.tms.time.sleep"):
             result = await self.chat.reply(self.cid, "हाँ, सही है")
-        self.assertIn("unconfirmed", result)
+        self.assertIn("पुष्टि नहीं हुई", result)
         resumed = RescheduleChat(TMSClient(self.key, self.db), self.http)
         self.assertIn("unconfirmed", await resumed.reply(self.cid, "morning instead"))
-        self.assertIn("scheduled", await resumed.reply(self.cid, "ஆம், சரி"))
+        booked = await resumed.reply(self.cid, "ஆம், சரி")
+        self.assertIn("உறுதி செய்யப்பட்டது", booked)
+        self.assertIn("மாலை", booked)
+        self.assertIn("2026-12-26", booked)
         self.assertEqual(self.send.call_count, 5)
         self.assertTrue(all(call == self.send.call_args for call in self.send.call_args_list))
 
@@ -132,3 +135,39 @@ class ConversationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.chat.start("DIFFERENT", "NDR-1")
         self.send.assert_not_called()
+
+    async def test_choice_preserves_day_and_survives_restarting(self):
+        self.assertIn("Hinglish", self.chat.start("TEST", "NDR-1")[1])
+        self.responses.append(preference(1, None))
+        await self.chat.reply(self.cid, "tomorrow")
+        prompt = await self.chat.reply(self.cid, "தமிழ்")
+        self.assertIn("2026-12-26", prompt)
+        self.assertIn("காலை", prompt)
+        resumed = RescheduleChat(TMSClient(self.key, self.db), self.http)
+        self.assertEqual(resumed.start("TEST", "NDR-1", language="en"), (self.cid, prompt))
+        self.assertIn("सुबह", await resumed.reply(self.cid, "Hindi"))
+        self.send.assert_not_called()
+
+    async def test_hinglish_correction_after_hindi_request(self):
+        self.responses.extend([preference(1, "morning"), preference(None, "evening")])
+        hindi = await self.chat.reply(self.cid, "कल सुबह भेज दीजिए।")
+        self.assertIn("सुबह", hindi)
+        changed = await self.chat.reply(self.cid, "Haan, lekin shaam ko")
+        self.assertIn("shaam", changed)
+        self.assertIn("2026-12-26", changed)
+        self.send.assert_not_called()
+        booked = await self.chat.reply(self.cid, "Haan sahi hai")
+        self.assertIn("schedule ho gayi", booked)
+        self.send.assert_called_once()
+        self.assertEqual(json.loads(self.send.call_args.args[2])["slot"], "evening")
+
+    async def test_language_is_preserved_on_invalid_day_decline_and_stop(self):
+        self.responses.append(preference(2, "evening"))
+        self.assertIn("ஞாயிற்றுக்கிழமை", await self.chat.reply(self.cid, "நாளை மறுநாள் மாலை"))
+        self.assertIn("மாற்றம்", await self.chat.reply(self.cid, "இல்லை"))
+        self.assertIn("புரியவில்லை", await self.chat.reply(self.cid, "???"))
+        self.send.assert_not_called()
+        self.assertIn("அனுப்பப்படாது", await self.chat.reply(self.cid, "STOP"))
+        self.assertIsNone(await self.chat.reply(self.cid, "English"))
+        self.send.assert_called_once()
+        self.assertEqual(self.send.call_args.args[1], "/shipments/TEST/opt-out")
