@@ -1,24 +1,17 @@
 """Check the pilot sandbox's read endpoints without printing shipment data."""
 
-import os
 import sys
 from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.config import setting
 from app.tms import TMSClient, TMSError
 
 
 def read_key() -> str:
-    key = os.getenv("TMS_API_KEY", "").strip()
-    env = Path(__file__).resolve().parents[1] / ".env"
-    if not key and env.is_file():
-        for line in env.read_text(encoding="utf-8-sig").splitlines():
-            name, _, value = line.partition("=")
-            if name.strip() == "TMS_API_KEY":
-                key = value.strip()
-                break
+    key = setting("TMS_API_KEY")
     if not key:
         sys.exit("Set TMS_API_KEY in the environment or project .env file.")
     return key

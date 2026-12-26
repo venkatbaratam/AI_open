@@ -7,16 +7,32 @@ See [discovery and pilot goals](docs/discovery.md) for scope and success metrics
 ## Local setup
 
 Use Python 3.12. From the repository root in Windows PowerShell, create the
-environment once and verify that Python can import the project.
+environment once and install the dependencies.
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip --version
-.\.venv\Scripts\python.exe -c "import app, tests, sys; print(sys.version); print(app.__file__)"
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 The setup uses the environment's Python directly, so activation is optional.
-There are no third-party application dependencies yet.
+
+## Run the FastAPI backend
+
+Start the local server from the project root.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open [the API docs](http://127.0.0.1:8000/docs) or run this check in a
+second PowerShell terminal.
+
+```powershell
+(Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/health).Content
+```
+
+Expect HTTP 200 and `{"status":"ok"}`. This checks the web server only.
+No credentials are required. Press Ctrl+C in the server terminal to stop it.
 
 ## Check the TMS sandbox
 
@@ -33,13 +49,36 @@ The probe uses the TMS client to make four GET requests before retries. It check
 paginated feed, lookup by AWB, shipment timeline and pincode response. A
 non-serviceable pincode is a valid response. No shipment is changed.
 
-## Test the TMS client offline
+## Check Gemini scheduling extraction
+
+Use the variable names in [.env.example](.env.example). Save your
+[Gemini API key](https://aistudio.google.com/apikey) as `GEMINI_API_KEY` in
+the local `.env` file alongside the TMS key. Environment variables take
+precedence. The default model is `gemini-3.1-flash-lite`.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.probe_gemini
+```
+
+This uses one live Gemini request to interpret “Please deliver tomorrow
+evening.” Expect `{"intent":"reschedule","day_offset":1,"slot":"evening"}`.
+The probe only interprets a preference. It does not check whether tomorrow
+is eligible, confirm delivery or call the TMS.
+
+The extractor keeps only recognized scheduling words, which can omit
+unfamiliar phrasing. It handles a standalone STOP locally. The conversation
+layer still needs to validate the proposed date, confirm changes with the
+customer and record opt-outs in the TMS.
+
+## Test the API, Gemini and TMS client offline
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Tests use simulated HTTP responses and isolated SQLite files. They exercise
+The health check runs against the application in memory.
+Gemini tests use a mock HTTP transport and a dummy key.
+TMS tests use simulated HTTP responses and isolated SQLite files. They exercise
 pagination, rate limits, retries, shipment actions and recovery when a
 successful booking loses its response. They do not use your tenant key.
 

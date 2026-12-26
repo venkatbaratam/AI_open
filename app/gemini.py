@@ -1,0 +1,95 @@
+"""Extract a scheduling preference. This module has no access to TMS actions."""
+
+import re
+from typing import Literal
+
+import httpx
+from pydantic import BaseModel, ConfigDict
+
+from app.config import setting
+
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
+
+
+class GeminiError(Exception):
+    """A safe message for the caller. Never include the prompt or provider body."""
+
+
+class ScheduleIntent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    intent: Literal["reschedule", "confirm", "decline", "unclear", "opt_out"]
+    day_offset: int | None
+    slot: Literal["morning", "afternoon", "evening"] | None
+
+
+# Only these scheduling terms can leave the app. No raw message or shipment fields.
+_TERMS = frozenset("""
+    deliver delivery send reschedule schedule reattempt please can could you it for
+    today tomorrow day after the in morning afternoon evening only instead
+    yes correct confirm confirmed okay ok no not never don't cannot can't cancel
+    aaj kal parso parson subah dopahar dopehar shaam sham ko bhejo kar do
+    haan ha ji nahi nahin mat
+    आज कल परसों सुबह दोपहर शाम को भेजो कर दो हाँ हां सही नहीं मत
+    இன்று நாளை மறுநாள் காலை மதியம் மாலை அனுப்புங்கள் ஆம் சரி இல்லை வேண்டாம்
+""".split())
+
+_INSTRUCTION = """Classify a delivery scheduling reply from its retained words.
+Return reschedule for a requested day or slot. Today is 0, tomorrow is 1,
+day after tomorrow is 2. Return null for each missing or ambiguous detail.
+Do not infer a time from a YES or NO. Confirm requires explicit agreement.
+Use decline for an explicit negative reply, unclear for ambiguous wording.
+Never treat a negated slot as a request for that slot. Do not perform actions."""
+
+
+async def interpret_schedule(message: str, client: httpx.AsyncClient) -> ScheduleIntent:
+    """Return a proposal only. Local code must decide whether to request confirmation."""
+    if re.fullmatch(r"\s*stop[\s.!?]*", message, re.IGNORECASE):
+        return ScheduleIntent(intent="opt_out", day_offset=None, slot=None)
+
+    tokens = re.split(r"[\s,.;:!?।]+", message.casefold().replace("’", "'"))
+    words = [word for word in tokens if word in _TERMS]
+    if not words:
+        return ScheduleIntent(intent="unclear", day_offset=None, slot=None)
+
+    key = setting("GEMINI_API_KEY")
+    model = setting("GEMINI_MODEL", DEFAULT_MODEL)
+    if not key:
+        raise GeminiError("Set GEMINI_API_KEY to use Gemini.")
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+", model):
+        raise GeminiError("Invalid GEMINI_MODEL.")
+
+    schema = ScheduleIntent.model_json_schema()
+    # Only the local STOP branch can produce opt_out.
+    schema["properties"]["intent"]["enum"].remove("opt_out")
+    body = {
+        "systemInstruction": {"parts": [{"text": _INSTRUCTION}]},
+        "contents": [{"role": "user", "parts": [{"text": " ".join(words)}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseJsonSchema": schema,
+        },
+    }
+    try:
+        response = await client.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            headers={"x-goog-api-key": key},
+            json=body,
+            timeout=20,
+            follow_redirects=False,
+        )
+    except httpx.RequestError:
+        raise GeminiError("Gemini connection failed.") from None
+    if response.status_code != 200:
+        raise GeminiError(f"Gemini returned HTTP {response.status_code}.")
+    try:
+        candidate = response.json()["candidates"][0]
+        if candidate.get("finishReason") != "STOP":
+            raise ValueError
+        parts = candidate["content"]["parts"]
+        text = "".join(part["text"] for part in parts if not part.get("thought"))
+        result = ScheduleIntent.model_validate_json(text)
+        if result.intent == "opt_out":
+            raise ValueError
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError):
+        raise GeminiError("Gemini did not return a valid scheduling result.") from None
+    return result
