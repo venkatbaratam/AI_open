@@ -3,13 +3,12 @@
 import re
 from typing import Literal
 
+from app.languages import mentions_schedule, requests_concession
+
 
 def payment_intent(text: str) -> Literal["terms", "decline", "online", "schedule", "unclear"]:
     text = " ".join(text.casefold().replace("’", "'").split())
-    if re.search(
-        r"discount|refund|cashback|free (?:delivery|shipping)|coupon|chhoot|chhut|"
-        r"पैसे वापस|छूट|रिफंड|मुफ्त|தள்ளுபடி|பணத்தைத் திரும்ப|இலவச|ரீஃபண்ட்", text
-    ):
+    if requests_concession(text):
         return "terms"
 
     # A lack of cash on the previous attempt isn't a refusal of online payment.
@@ -26,9 +25,6 @@ def payment_intent(text: str) -> Literal["terms", "decline", "online", "schedule
         r"ऑनलाइन|यूपीआई|पेमेंट लिंक|भुगतान लिंक|ஆன்லைன்|ஆன்லைனில்|யுபிஐ|கட்டண இணைப்பு", text
     ):
         return "online"
-    if re.search(
-        r"\b(?:delivery|deliver|reattempt|reschedule|today|tomorrow|morning|afternoon|evening|"
-        r"aaj|kal|parso|subah|dopahar|shaam)\b|आज|कल|परसों|डिलीवरी|இன்று|நாளை|டெலிவரி", text
-    ):
+    if mentions_schedule(text):
         return "schedule"
     return "unclear"

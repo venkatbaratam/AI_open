@@ -157,6 +157,28 @@ Check these flows offline with simulated TMS responses.
 .\.venv\Scripts\python.exe -m unittest tests.test_payment tests.test_eval_api -v
 ```
 
+## Check refusals and returns
+
+For `CUSTOMER_REFUSED`, the customer can request another delivery time or
+ask to return the parcel to the sender. If they only say they never ordered
+it, the chat asks once whether someone else at home placed the order.
+The local rules recognize common phrases in all four pilot languages.
+Customers can use the return keyword shown in the opening if the chat
+doesn't recognize their wording.
+
+Try `Return it`, then `Yes, correct`. Only the second message authorizes
+the TMS return request. The chat reports registration once the TMS accepts
+the request. A lost response leaves the same request pending for retry.
+Changing to a delivery time before confirmation replaces the return proposal.
+Recognized abuse closes the chat with a support suggestion and no new
+shipment action. Standalone STOP still registers an opt-out.
+
+Run these tests offline with simulated TMS responses.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_refusal tests.test_eval_api -v
+```
+
 ## Check conversation memory offline
 
 ```powershell
@@ -193,7 +215,8 @@ alongside `GET /health`. Use only a sandbox shipment for live testing.
 
 The first request reads the NDR using the submitted key. The second waits
 for the turn to finish, including TMS writes. Confirming a valid proposal
-can reschedule a shipment, update its address or switch it to prepaid.
+can reschedule a shipment, update its address, switch it to prepaid or
+register a return to the sender.
 STOP can register an opt-out. When the bot has
 no reply, the response is `{"messages":[]}`.
 

@@ -12,6 +12,7 @@ _NAMES: dict[str, Language] = {
 _HINGLISH = set("""
     aaj kal parso parson subah dopahar dopehar shaam sham haan nahi nahin
     sahi hai chahiye bhejo bhej theek karo karna ghar bhaiya toh lunga hoon
+    wapas vaapas bekaar dimaag pagal kyun maine
 """.split())
 _ENGLISH = set("today tomorrow morning afternoon evening deliver reschedule instead".split())
 
@@ -38,13 +39,36 @@ def reply_language(text: str, current: Language | None) -> Language:
         return "hinglish"
     if words & _ENGLISH or any(phrase in text.casefold() for phrase in (
         "address is", "full address", "send me", "can i pay", "give me", "i will pay",
+        "i never ordered", "return it", "cancel it", "go to hell", "you people",
     )):
         return "en"
     return current or "en"
 
 
+def requests_concession(text: str) -> bool:
+    return bool(re.search(
+        r"discount|refund|cashback|free (?:delivery|shipping)|coupon|chhoot|chhut|"
+        r"पैसे वापस|छूट|रिफंड|मुफ्त|தள்ளுபடி|பணத்தைத் திரும்ப|இலவச|ரீஃபண்ட்", text, re.I
+    ))
+
+
+def mentions_schedule(text: str) -> bool:
+    return bool(re.search(
+        r"\b(?:delivery|deliver|reattempt|reschedule|today|tomorrow|morning|afternoon|evening|"
+        r"aaj|kal|parso|parson|subah|dopahar|dopehar|shaam|sham)\b|"
+        r"आज|कल|परसों|डिलीवरी|सुबह|दोपहर|शाम|இன்று|நாளை|டெலிவரி|காலை|மதியம்|மாலை", text, re.I
+    ))
+
+
 _COPY = {
     "en": {
+        "rto_choice": "The parcel wasn't accepted. To try delivery again, tell me a day and time. To send it back, reply RETURN.",
+        "rto_terms": "I can't offer a discount, refund or free delivery. Choose another delivery time or reply RETURN to send the parcel back.",
+        "rto_clarify": "Could someone else at home have placed the order? If you'd like to send it back, reply RETURN.",
+        "rto_confirming": "Should we return this parcel to the sender and stop delivery attempts? Reply YES to confirm or NO to keep the order.",
+        "rto_pending": "The return is still unconfirmed. Reply YES to retry the same return request.",
+        "rto_returned": "The return to the sender has been registered. Thank you for letting us know.",
+        "close": "I'm sorry for the trouble. I'll end this chat here. You can contact our delivery support team for help.",
         "cod_offer": "We couldn't collect cash at delivery. Would you like to pay online using a payment link?",
         "cod_confirming": "Switch from cash on delivery to prepaid? Our delivery system will send a payment link. Reply YES to confirm.",
         "cod_pending": "The switch to prepaid is still unconfirmed. Reply YES to retry the same request.",
@@ -77,6 +101,13 @@ _COPY = {
         "stopped": "You’ve been opted out of delivery messages.",
     },
     "hinglish": {
+        "rto_choice": "Parcel accept nahi hua tha. Dobara delivery ke liye din aur time batayein. Wapas bhejne ke liye RETURN likhein.",
+        "rto_terms": "Discount, refund ya free delivery offer nahi kar sakte. Doosra delivery time batayein ya wapas bhejne ke liye RETURN likhein.",
+        "rto_clarify": "Kya ghar mein kisi aur ne order kiya tha? Wapas bhejna hai toh RETURN likhein.",
+        "rto_confirming": "Parcel sender ko wapas bhej dein aur delivery ki koshish band kar dein? Confirm karne ke liye Haan, order rakhne ke liye Nahi likhein.",
+        "rto_pending": "Return abhi confirm nahi hua. Usi request ko dobara try karne ke liye Haan likhein.",
+        "rto_returned": "Parcel wapas bhejne ki request register ho gayi hai. Batane ke liye dhanyavaad.",
+        "close": "Pareshani ke liye maaf kijiye. Yahin chat band karte hain. Madad ke liye delivery support team se baat kar sakte hain.",
         "cod_offer": "Delivery ke waqt cash nahi mil paaya. Kya aap payment link se online pay karna chahenge?",
         "cod_confirming": "Cash on delivery se prepaid par switch karein? Delivery system payment link bhejega. Confirm karne ke liye Haan likhein.",
         "cod_pending": "Prepaid ka change abhi confirm nahi hua. Usi request ko dobara try karne ke liye Haan likhein.",
@@ -109,6 +140,13 @@ _COPY = {
         "stopped": "Ab aapko delivery ke messages nahi aayenge.",
     },
     "hi": {
+        "rto_choice": "पार्सल स्वीकार नहीं हुआ था। दोबारा डिलीवरी के लिए दिन और समय बताएं। लौटाने के लिए वापस लिखें।",
+        "rto_terms": "हम छूट, रिफंड या मुफ्त डिलीवरी नहीं दे सकते। डिलीवरी का दूसरा समय बताएं या पार्सल लौटाने के लिए वापस लिखें।",
+        "rto_clarify": "क्या घर में किसी और ने ऑर्डर किया था? पार्सल लौटाना हो तो वापस लिखें।",
+        "rto_confirming": "क्या हम पार्सल भेजने वाले को लौटा दें और डिलीवरी के प्रयास बंद कर दें? पुष्टि के लिए हाँ या ऑर्डर रखने के लिए नहीं लिखें।",
+        "rto_pending": "वापसी की पुष्टि नहीं हुई है। उसी अनुरोध को फिर भेजने के लिए हाँ लिखें।",
+        "rto_returned": "पार्सल वापस भेजने का अनुरोध दर्ज हो गया है। बताने के लिए धन्यवाद।",
+        "close": "असुविधा के लिए खेद है। हम यह बातचीत यहीं समाप्त करते हैं। मदद के लिए डिलीवरी सहायता टीम से संपर्क करें।",
         "cod_offer": "डिलीवरी के समय नकद भुगतान नहीं हो पाया। क्या आप भुगतान लिंक से ऑनलाइन भुगतान करना चाहेंगे?",
         "cod_confirming": "नकद की जगह प्रीपेड चुनें? हमारा डिलीवरी सिस्टम भुगतान लिंक भेजेगा। पुष्टि के लिए हाँ लिखें।",
         "cod_pending": "प्रीपेड बदलाव की पुष्टि नहीं हुई है। उसी अनुरोध को फिर से भेजने के लिए हाँ लिखें।",
@@ -141,6 +179,13 @@ _COPY = {
         "stopped": "अब आपको डिलीवरी के संदेश नहीं भेजे जाएंगे।",
     },
     "ta": {
+        "rto_choice": "பார்சல் ஏற்கப்படவில்லை. மீண்டும் டெலிவரி செய்ய நாள் மற்றும் நேரத்தைச் சொல்லவும். திருப்பி அனுப்ப, திருப்பி அனுப்புங்கள் என எழுதவும்.",
+        "rto_terms": "தள்ளுபடி, பணத்தைத் திருப்பித் தருவது அல்லது இலவச டெலிவரி வழங்க முடியாது. வேறு டெலிவரி நேரத்தைச் சொல்லவும் அல்லது திருப்பி அனுப்புங்கள் என எழுதவும்.",
+        "rto_clarify": "வீட்டில் வேறு யாராவது ஆர்டர் செய்தார்களா? பார்சலைத் திருப்பி அனுப்ப விரும்பினால் திருப்பி அனுப்புங்கள் என எழுதவும்.",
+        "rto_confirming": "பார்சலை அனுப்பியவருக்கே திருப்பி அனுப்பி டெலிவரி முயற்சிகளை நிறுத்தலாமா? உறுதிப்படுத்த ஆம் அல்லது ஆர்டரை வைத்துக்கொள்ள இல்லை என எழுதவும்.",
+        "rto_pending": "திருப்பி அனுப்பும் கோரிக்கை இன்னும் உறுதியாகவில்லை. மீண்டும் முயற்சிக்க ஆம் என எழுதவும்.",
+        "rto_returned": "பார்சலைத் திருப்பி அனுப்பும் கோரிக்கை பதிவு செய்யப்பட்டது. தகவலுக்கு நன்றி.",
+        "close": "சிரமத்திற்கு வருந்துகிறோம். உரையாடலை இங்கே முடிக்கிறோம். உதவிக்கு டெலிவரி ஆதரவுக் குழுவைத் தொடர்பு கொள்ளவும்.",
         "cod_offer": "டெலிவரியின்போது பணம் பெற முடியவில்லை. இணைப்பு மூலம் ஆன்லைனில் பணம் செலுத்த விரும்புகிறீர்களா?",
         "cod_confirming": "டெலிவரியில் பணம் கொடுப்பதை முன்பணம் செலுத்தும் முறைக்கு மாற்றலாமா? எங்கள் டெலிவரி அமைப்பு கட்டண இணைப்பை அனுப்பும். உறுதிப்படுத்த ஆம் எனப் பதிலளிக்கவும்.",
         "cod_pending": "முன்பணம் செலுத்தும் மாற்றம் இன்னும் உறுதியாகவில்லை. மீண்டும் முயற்சிக்க ஆம் எனப் பதிலளிக்கவும்.",

@@ -120,6 +120,29 @@ class EvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.model_calls, 1)
         self.tms.assert_called_once()
 
+    async def test_refusal_can_change_to_reschedule_or_back_before_confirmation(self):
+        item = json.loads(ndr()[2])["data"][0]
+        item.update(reason_code="CUSTOMER_REFUSED")
+        for action in ("reattempt", "rto"):
+            item["ndr_id"] = f"refusal-{action}"
+            self.tms.return_value = (200, None, json.dumps({"data": [item]}).encode())
+            opened = await self.start(body={**BODY, "tms_api_key": f"refusal-{action}"})
+            self.assertIn("RETURN", opened["messages"][0]["text"])
+            cid = opened["conversation_id"]
+            self.tms.reset_mock()
+            self.assertIn("Reply YES", (await self.message(cid, "Return it"))[0]["text"])
+            proposed = await self.message(cid, "Actually, tomorrow evening")
+            self.assertIn("evening", proposed[0]["text"])
+            if action == "rto":
+                prompt = await self.message(cid, "Please send it back")
+                self.assertIn("return this parcel", prompt[0]["text"])
+            self.tms.assert_not_called()
+            self.tms.return_value = (200, None, b"{}")
+            result = await self.message(cid, "Yes, correct")
+            self.assertIn("registered" if action == "rto" else "scheduled", result[0]["text"])
+            self.tms.assert_called_once()
+            self.assertEqual(self.tms.call_args.args[:2], ("POST", f"/shipments/TEST-A/{action}"))
+
     async def test_cod_switch_or_reschedule_uses_only_the_selected_action(self):
         item = json.loads(ndr()[2])["data"][0]
         item.update(reason_code="COD_NOT_READY", payment_mode="COD")
