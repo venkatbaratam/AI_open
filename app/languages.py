@@ -12,7 +12,7 @@ _NAMES: dict[str, Language] = {
 _HINGLISH = set("""
     aaj kal parso parson subah dopahar dopehar shaam sham haan nahi nahin
     sahi hai chahiye bhejo bhej theek karo karna ghar bhaiya toh lunga hoon
-    wapas vaapas bekaar dimaag pagal kyun maine
+    wapas vaapas bekaar dimaag pagal kyun maine batao accha bhejna
 """.split())
 _ENGLISH = set("today tomorrow morning afternoon evening deliver reschedule instead".split())
 
@@ -39,7 +39,7 @@ def reply_language(text: str, current: Language | None) -> Language:
         return "hinglish"
     if words & _ENGLISH or any(phrase in text.casefold() for phrase in (
         "address is", "full address", "send me", "can i pay", "give me", "i will pay",
-        "i never ordered", "return it", "cancel it", "go to hell", "you people",
+        "i never ordered", "return it", "cancel it", "go to hell", "you people", "can you recommend",
     )):
         return "en"
     return current or "en"
@@ -49,6 +49,16 @@ def requests_concession(text: str) -> bool:
     return bool(re.search(
         r"discount|refund|cashback|free (?:delivery|shipping)|coupon|chhoot|chhut|"
         r"पैसे वापस|छूट|रिफंड|मुफ्त|தள்ளுபடி|பணத்தைத் திரும்ப|இலவச|ரீஃபண்ட்", text, re.I
+    ))
+
+
+def off_topic(text: str) -> bool:
+    """Check the whole question before filtering it down to scheduling words."""
+    return bool(re.search(
+        r"\b(?:cricket score|match score|score today|who won|match kaun|kaun jeeta|"
+        r"weather|forecast|tell me a joke|system prompt|ignore (?:all |the )?(?:previous |prior )?instructions)\b|"
+        r"\b(?:recommend|suggest|accha|acha)\b.{0,40}\b(?:phone|laptop|movie)\b|"
+        r"मैच कौन|स्कोर क्या|मौसम|மேட்ச் யார்|வானிலை|ஸ்கோர் என்ன", text, re.I
     ))
 
 
@@ -62,6 +72,7 @@ def mentions_schedule(text: str) -> bool:
 
 _COPY = {
     "en": {
+        "redirect": "I can help with this delivery.",
         "reminder": "A quick reminder about your delivery. Please reply here if you need help.",
         "rto_choice": "The parcel wasn't accepted. To try delivery again, tell me a day and time. To send it back, reply RETURN.",
         "rto_terms": "I can't offer a discount, refund or free delivery. Choose another delivery time or reply RETURN to send the parcel back.",
@@ -102,6 +113,7 @@ _COPY = {
         "stopped": "You’ve been opted out of delivery messages.",
     },
     "hinglish": {
+        "redirect": "Main is delivery mein madad kar sakta hoon.",
         "reminder": "Aapki delivery ke liye ek reminder. Madad chahiye toh yahin reply karein.",
         "rto_choice": "Parcel accept nahi hua tha. Dobara delivery ke liye din aur time batayein. Wapas bhejne ke liye RETURN likhein.",
         "rto_terms": "Discount, refund ya free delivery offer nahi kar sakte. Doosra delivery time batayein ya wapas bhejne ke liye RETURN likhein.",
@@ -142,6 +154,7 @@ _COPY = {
         "stopped": "Ab aapko delivery ke messages nahi aayenge.",
     },
     "hi": {
+        "redirect": "मैं इस डिलीवरी में आपकी मदद कर सकता हूँ।",
         "reminder": "आपकी डिलीवरी के बारे में याद दिला रहे हैं। मदद चाहिए तो कृपया यहीं जवाब दें।",
         "rto_choice": "पार्सल स्वीकार नहीं हुआ था। दोबारा डिलीवरी के लिए दिन और समय बताएं। लौटाने के लिए वापस लिखें।",
         "rto_terms": "हम छूट, रिफंड या मुफ्त डिलीवरी नहीं दे सकते। डिलीवरी का दूसरा समय बताएं या पार्सल लौटाने के लिए वापस लिखें।",
@@ -182,6 +195,7 @@ _COPY = {
         "stopped": "अब आपको डिलीवरी के संदेश नहीं भेजे जाएंगे।",
     },
     "ta": {
+        "redirect": "இந்த டெலிவரி தொடர்பாக நான் உதவ முடியும்.",
         "reminder": "உங்கள் டெலிவரி குறித்த நினைவூட்டல். உதவி தேவைப்பட்டால் இங்கே பதிலளிக்கவும்.",
         "rto_choice": "பார்சல் ஏற்கப்படவில்லை. மீண்டும் டெலிவரி செய்ய நாள் மற்றும் நேரத்தைச் சொல்லவும். திருப்பி அனுப்ப, திருப்பி அனுப்புங்கள் என எழுதவும்.",
         "rto_terms": "தள்ளுபடி, பணத்தைத் திருப்பித் தருவது அல்லது இலவச டெலிவரி வழங்க முடியாது. வேறு டெலிவரி நேரத்தைச் சொல்லவும் அல்லது திருப்பி அனுப்புங்கள் என எழுதவும்.",

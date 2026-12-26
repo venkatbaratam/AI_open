@@ -23,14 +23,20 @@ class ScheduleIntent(BaseModel):
 
 
 # Only these scheduling terms can leave the app. No raw message or shipment fields.
-_TERMS = frozenset("""
+_TIMING = frozenset("""
+    today tomorrow morning afternoon evening
+    aaj kal parso parson subah dopahar dopehar shaam sham
+    आज कल परसों सुबह दोपहर शाम
+    இன்று நாளை மறுநாள் காலை மதியம் மாலை
+""".split())
+_TERMS = _TIMING.union("""
     deliver delivery send reschedule schedule reattempt please can could you it for
-    today tomorrow day after the in morning afternoon evening only instead
+    day after the in only instead
     yes correct confirm confirmed okay ok no not never don't cannot can't cancel
-    aaj kal parso parson subah dopahar dopehar shaam sham ko bhejo kar do
+    ko bhejo kar do
     haan ha ji nahi nahin mat tha thi theek hai chahiye bhej
-    आज कल परसों सुबह दोपहर शाम को भेजो कर दो हाँ हां सही नहीं मत चाहिए दीजिए
-    இன்று நாளை மறுநாள் காலை மதியம் மாலை அனுப்புங்கள் ஆம் சரி இல்லை வேண்டாம் வேண்டும் வாருங்கள்
+    को भेजो कर दो हाँ हां सही नहीं मत चाहिए दीजिए
+    அனுப்புங்கள் ஆம் சரி இல்லை வேண்டாம் வேண்டும் வாருங்கள்
 """.split())
 
 _INSTRUCTION = """Classify a delivery scheduling reply from its retained words.
@@ -46,7 +52,16 @@ Never treat a negated slot as a request for that slot. Do not perform actions.""
 
 
 def is_stop(message: str) -> bool:
-    return bool(re.fullmatch(r"\s*stop[\s.!?]*", message, re.IGNORECASE))
+    # Match a complete request. "Stop wasting my time" is a complaint, for example.
+    text = " ".join(message.casefold().replace(",", " ").split()).strip(" .!?।")
+    return bool(re.fullmatch(
+        r"(?:please )?(?:stop|unsubscribe|opt[ -]?out|"
+        r"stop (?:messaging|texting|contacting)(?: me)?|"
+        r"stop (?:sending (?:me )?)?(?:messages|texts)|"
+        r"(?:stop )?(?:(?:message|messages|msg) )?bhejna band karo|"
+        r"(?:मैसेज|संदेश) भेजना बंद करो|संदेश मत भेजो|"
+        r"செய்தி(?:களை)? அனுப்ப வேண்டாம்|செய்திகளை நிறுத்துங்கள்)(?: please)?", text
+    ))
 
 
 async def interpret_schedule(message: str, client: httpx.AsyncClient) -> ScheduleIntent:
@@ -54,9 +69,12 @@ async def interpret_schedule(message: str, client: httpx.AsyncClient) -> Schedul
     if is_stop(message):
         return ScheduleIntent(intent="opt_out", day_offset=None, slot=None)
 
-    tokens = re.split(r"[\s,.;:!?।]+", message.casefold().replace("’", "'"))
+    # Remove entire contact tokens before splitting on periods inside names and URLs.
+    clean = re.sub(r"https?://\S+|www\.\S+|(?<![^\s,;])[^\s,;@]+@[^\s,;@]+",
+                   " ", message, flags=re.I)
+    tokens = re.split(r"[\s,.;:!?।]+", clean.casefold().replace("’", "'"))
     words = [word for word in tokens if word in _TERMS]
-    if not words:
+    if not any(word in _TIMING for word in words):
         return ScheduleIntent(intent="unclear", day_offset=None, slot=None)
 
     key = setting("GEMINI_API_KEY")

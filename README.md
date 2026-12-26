@@ -21,7 +21,7 @@ The setup uses the environment's Python directly, so activation is optional.
 Start the local server from the project root.
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
 Open [the API docs](http://127.0.0.1:8000/docs) or run this check in a
@@ -90,8 +90,9 @@ evening.” Expect `{"intent":"reschedule","day_offset":1,"slot":"evening"}`.
 The probe only interprets a preference. It does not check whether tomorrow
 is eligible, confirm delivery or call the TMS.
 
-The extractor keeps only recognized scheduling words, which can omit
-unfamiliar phrasing. It handles a standalone STOP locally.
+The extractor drops URLs and email addresses before selecting recognized
+scheduling words. It requires a day or slot term before contacting Gemini.
+Unfamiliar phrasing may need clarification.
 
 ## Check multilingual rescheduling
 
@@ -207,6 +208,24 @@ Test both waits, restarts, late replies and opt-out with a simulated clock.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest tests.test_followups tests.test_eval_api -v
+```
+
+## Check chat safety
+
+The chat recognizes complete opt-out requests including STOP and
+“stop bhejna band karo” locally. It registers the opt-out with the TMS,
+acknowledges success once and suppresses subsequent chat messages.
+Recognized off-topic questions are redirected before timing words such
+as “today” can become a scheduling request. A redirect cancels outstanding
+proposals, so a later yes cannot confirm an old action.
+
+The language rules cover common pilot wording and can miss paraphrases.
+The model receives only a restricted list of scheduling terms. Keep HTTP
+access logs disabled and the local database private. These tests use
+synthetic customer details and inspect requests using a mock transport.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_conversation tests.test_gemini -v
 ```
 
 ## Check conversation memory offline

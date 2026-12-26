@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import httpx
 
-from app.gemini import GeminiError, interpret_schedule
+from app.gemini import GeminiError, interpret_schedule, is_stop
 
 
 def generated(text):
@@ -53,6 +53,21 @@ class GeminiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.interpret("15 Sample Road")).intent, "unclear")
         self.assertEqual(self.requests, [])
         self.settings.assert_not_called()
+
+    def test_opt_out_requires_a_clear_request(self):
+        for text in ("Please STOP!", "stop bhejna band karo", "STOP, please!",
+                     "संदेश भेजना बंद करो।", "செய்திகளை நிறுத்துங்கள்"):
+            self.assertTrue(is_stop(text), text)
+        for text in ("don't stop", "bus stop", "stop wasting my time", "stop by tomorrow"):
+            self.assertFalse(is_stop(text), text)
+
+    async def test_contact_tokens_cannot_supply_day_or_slot(self):
+        details = "today.morning@example.org, https://example.org/tomorrow.evening, +91 90000 00000"
+        self.assertEqual((await self.interpret(f"Please send it to {details}")).intent, "unclear")
+        self.assertFalse(self.requests)
+        await self.interpret(f"{details}. Deliver tomorrow afternoon.")
+        payload = json.loads(self.requests[0].content)
+        self.assertEqual(payload["contents"][0]["parts"][0]["text"], "deliver tomorrow afternoon")
 
     async def test_missing_key_prevents_call(self):
         self.settings.side_effect = None

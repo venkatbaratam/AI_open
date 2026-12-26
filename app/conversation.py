@@ -15,7 +15,10 @@ from pydantic import BaseModel
 from app import followups
 from app.address import AddressDraft
 from app.gemini import GeminiError, interpret_schedule, is_stop
-from app.languages import Language, language_choice, preferred_language, render, reply_language
+from app.languages import (
+    Language, language_choice, off_topic, preferred_language, render, reply_language,
+    requests_concession,
+)
 from app.payment import payment_intent
 from app.refusal import RefusalIntent, is_abusive, refusal_intent
 from app.tms import PincodeError, TMSClient, TMSError, ist_today, valid_reattempt_day
@@ -172,8 +175,10 @@ class RescheduleChat:
             awb, state = await asyncio.to_thread(self._read, cid, text)
             if state.stage == "opted_out":
                 return None
-            if is_stop(text) or state.stage == "opt_out_pending":
-                stopped = State(stage="opt_out_pending", language=state.language)
+            stop = is_stop(text)
+            if stop or state.stage == "opt_out_pending":
+                language = reply_language(text, state.language) if stop else state.language
+                stopped = State(stage="opt_out_pending", language=language)
                 await asyncio.to_thread(self._save, cid, stopped)
                 try:
                     await asyncio.to_thread(self.tms.opt_out, awb, intent_id=f"{cid}:stop")
@@ -181,7 +186,7 @@ class RescheduleChat:
                     return None
                 stopped.stage = "opted_out"
                 await asyncio.to_thread(self._save, cid, stopped)
-                return stopped.say("stopped") if is_stop(text) else None
+                return stopped.say("stopped") if stop else None
             if state.stage in ("booked", "updated", "switched", "returned", "closed", "ops"):
                 return None
 
@@ -206,6 +211,21 @@ class RescheduleChat:
                 if changed:
                     await asyncio.to_thread(self._save, cid, state)
                 return state.prompt()
+            concession = not (state.refusal or state.cod) and requests_concession(text)
+            if concession or off_topic(text):
+                # Cancel any outstanding proposal before redirecting the conversation.
+                state.stage = "collecting"
+                state.day = state.slot = None
+                if state.refusal:
+                    state.refusal = "choice"
+                if state.cod:
+                    state.cod = "options"
+                if state.address:
+                    state.address = AddressDraft(city=state.address.city)
+                await asyncio.to_thread(self._save, cid, state)
+                if concession:
+                    return state.say("cod_terms")
+                return f"{state.say('redirect')} {state.prompt()}"
             if state.refusal:
                 intent = refusal_intent(text)
                 if state.stage == "confirming" and answer == "cancel":
