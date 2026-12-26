@@ -120,6 +120,21 @@ To check both routes without a server, real API keys or sandbox writes, run
 .\.venv\Scripts\python.exe -m unittest tests.test_eval_api -v
 ```
 
+## Verify a sandbox reschedule
+
+After confirming a slot on a fresh test shipment, run this command on the
+machine that handled the conversation, using the same tenant's `TMS_API_KEY`.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.verify_reattempt
+```
+
+The verifier opens SQLite read-only and retrieves the shipment and NDR
+from the sandbox. It checks the most recent local reschedule for this tenant
+against the TMS date and slot, a closed NDR and exactly one scheduling event.
+Run it before the shipment advances to another status. It requires no running
+web server, makes no Gemini calls and never posts a new booking.
+
 ## Test the API, Gemini and TMS client offline
 
 ```powershell
