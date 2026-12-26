@@ -7,5 +7,5 @@ app = FastAPI(title="Dellivery NDR Rescue")
 
 @app.get("/health")
 async def health() -> dict[str, str]:
-    """Check that the API is running without calling the TMS or Azure."""
+    """Check that the API is running without calling the TMS or Gemini."""
     return {"status": "ok"}

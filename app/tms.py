@@ -19,6 +19,14 @@ IST = timezone(timedelta(hours=5, minutes=30))
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "tms.sqlite3"
 
 
+def ist_today() -> date:
+    return datetime.now(IST).date()
+
+
+def valid_reattempt_day(day: date, today: date) -> bool:
+    return 0 <= (day - today).days <= 3 and day.weekday() != 6
+
+
 class TMSError(Exception):
     """Safe to display without exposing request headers, paths or response bodies."""
 
@@ -82,6 +90,14 @@ class TMSClient:
         self._db = Path(db_path)
         with _limits_lock:
             self._limit = _limits.setdefault(self._scope, _RateLimit())
+
+    @property
+    def tenant_scope(self) -> str:
+        return self._scope
+
+    @property
+    def db_path(self) -> Path:
+        return self._db
 
     def _send(self, method, path, body, headers):
         connection = HTTPSConnection(HOST, timeout=15)
@@ -211,8 +227,7 @@ class TMSClient:
                 db.execute("UPDATE tms_intents SET confirmed = 1 WHERE request_key = ?", (key,))
 
     def reattempt(self, awb: str, day: date, slot: str, note: str, *, intent_id: str):
-        today = datetime.now(IST).date()
-        if not 0 <= (day - today).days <= 3 or day.weekday() == 6:
+        if not valid_reattempt_day(day, ist_today()):
             raise ValueError("Choose today through three days ahead in IST, excluding Sunday")
         if slot not in ("morning", "afternoon", "evening"):
             raise ValueError("Invalid delivery slot")

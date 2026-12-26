@@ -66,9 +66,24 @@ The probe only interprets a preference. It does not check whether tomorrow
 is eligible, confirm delivery or call the TMS.
 
 The extractor keeps only recognized scheduling words, which can omit
-unfamiliar phrasing. It handles a standalone STOP locally. The conversation
-layer still needs to validate the proposed date, confirm changes with the
-customer and record opt-outs in the TMS.
+unfamiliar phrasing. It handles a standalone STOP locally.
+
+## Check conversation memory offline
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_conversation -v
+```
+
+`app/conversation.py` saves the proposed date, slot and current stage in
+SQLite for each tenant and NDR. It stores the actual IST delivery date so
+that “tomorrow” keeps its original meaning across a restart. It checks the
+date again when the customer confirms. A correction requires a new confirmation.
+
+The tests simulate Gemini and the TMS. They cover duplicate replies, a lost
+write response, a date expiring at midnight, and STOP during rescheduling.
+After an uncertain write, another YES retries the same request. STOP pauses
+outreach immediately, including when registering the opt-out fails.
+This module currently uses English prompts. It is not yet exposed over HTTP.
 
 ## Test the API, Gemini and TMS client offline
 

@@ -41,9 +41,13 @@ Use decline for an explicit negative reply, unclear for ambiguous wording.
 Never treat a negated slot as a request for that slot. Do not perform actions."""
 
 
+def is_stop(message: str) -> bool:
+    return bool(re.fullmatch(r"\s*stop[\s.!?]*", message, re.IGNORECASE))
+
+
 async def interpret_schedule(message: str, client: httpx.AsyncClient) -> ScheduleIntent:
     """Return a proposal only. Local code must decide whether to request confirmation."""
-    if re.fullmatch(r"\s*stop[\s.!?]*", message, re.IGNORECASE):
+    if is_stop(message):
         return ScheduleIntent(intent="opt_out", day_offset=None, slot=None)
 
     tokens = re.split(r"[\s,.;:!?।]+", message.casefold().replace("’", "'"))
