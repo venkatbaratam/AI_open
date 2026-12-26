@@ -1,13 +1,15 @@
 """Competition evaluation endpoints, registered only when ENABLE_EVAL is set."""
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 import httpx
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from app import followups
 from app.conversation import RescheduleChat
-from app.tms import TMSClient, TMSError
+from app.tms import TMSClient, TMSError, database_path
 
 
 @asynccontextmanager
@@ -16,9 +18,13 @@ async def lifespan(app: FastAPI):
     app.state.chats = {}
     async with httpx.AsyncClient() as http:
         app.state.gemini_http = http
+        worker = asyncio.create_task(followups.run(database_path(), *followups.delays()))
         try:
             yield
         finally:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
             app.state.chats.clear()
 
 
@@ -84,6 +90,17 @@ def start_conversation(body: StartRequest, request: Request) -> Started:
         raise HTTPException(502, "Inconsistent shipment and NDR.") from None
     request.app.state.chats[cid] = chat
     return Started(conversation_id=cid, messages=messages(opening))
+
+
+@router.get("/{id}/reminder")
+def get_reminder(id: str, request: Request, response: Response) -> Reply:
+    """Read the chat's single reminder. Repeated reads refer to the same item."""
+    chat = request.app.state.chats.get(id)
+    if chat is None:
+        raise HTTPException(404, "Conversation not found.")
+    response.headers["Cache-Control"] = "no-store"
+    text = followups.reminder(chat.tms.db_path, chat.tms.tenant_scope, id)
+    return Reply(messages=messages(text))
 
 
 @router.post("/{id}/messages")

@@ -12,6 +12,7 @@ from weakref import WeakValueDictionary
 import httpx
 from pydantic import BaseModel
 
+from app import followups
 from app.address import AddressDraft
 from app.gemini import GeminiError, interpret_schedule, is_stop
 from app.languages import Language, language_choice, preferred_language, render, reply_language
@@ -23,7 +24,7 @@ from app.tms import PincodeError, TMSClient, TMSError, ist_today, valid_reattemp
 class State(BaseModel):
     language: Language | None = None
     stage: Literal["collecting", "confirming", "pending", "booked", "updated", "switched",
-                   "returned", "closed", "opt_out_pending", "opted_out"] = "collecting"
+                   "returned", "closed", "ops", "opt_out_pending", "opted_out"] = "collecting"
     refusal: RefusalIntent | None = None
     asked_household: bool = False
     cod: Literal["offer", "options", "terms", "schedule", "unavailable"] | None = None
@@ -36,7 +37,7 @@ class State(BaseModel):
                       address=self.address.summary() if self.address else "")
 
     def prompt(self) -> str | None:
-        if self.stage in ("opt_out_pending", "opted_out", "closed"):
+        if self.stage in ("opt_out_pending", "opted_out", "closed", "ops"):
             return None
         if self.refusal and self.refusal != "schedule":
             key = self.refusal if self.stage == "collecting" else self.stage
@@ -107,6 +108,7 @@ class RescheduleChat:
                     awb TEXT NOT NULL, state TEXT NOT NULL, UNIQUE(scope, ndr_id)
                 )
             """)
+            followups.setup(db)
 
     def start(self, awb: str, ndr_id: str, *, language: str | None = None,
               reason: str | None = None, city: str = "",
@@ -121,7 +123,7 @@ class RescheduleChat:
         if reason == "CUSTOMER_REFUSED":
             initial.refusal = "choice"
         with closing(sqlite3.connect(self.tms.db_path)) as db, db:
-            db.execute("""
+            inserted = db.execute("""
                 INSERT INTO conversations (id, scope, ndr_id, awb, state)
                 VALUES (?, ?, ?, ?, ?) ON CONFLICT(scope, ndr_id) DO NOTHING
             """, (uuid4().hex, self.tms.tenant_scope, ndr_id, awb, initial.model_dump_json()))
@@ -131,6 +133,8 @@ class RescheduleChat:
             ).fetchone()
             if saved_awb != awb:
                 raise ValueError("Shipment mismatch for this NDR.")
+            if inserted.rowcount and initial.cod != "unavailable":
+                followups.opened(db, cid)
             state = State.model_validate_json(data)
             # Older releases treated all new reports as reschedules.
             reset_cod = initial.cod and (
@@ -145,13 +149,18 @@ class RescheduleChat:
                 db.execute("UPDATE conversations SET state=? WHERE id=?", (state.model_dump_json(), cid))
         return cid, state.opening(reason)
 
-    def _read(self, cid: str):
-        with closing(sqlite3.connect(self.tms.db_path)) as db:
+    def _read(self, cid: str, text: str | None = None):
+        with closing(sqlite3.connect(self.tms.db_path)) as db, db:
+            if text is not None:
+                db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT awb, state FROM conversations WHERE id=? AND scope=?",
                              (cid, self.tms.tenant_scope)).fetchone()
-        if row is None:
-            raise LookupError("Unknown conversation.")
-        return row[0], State.model_validate_json(row[1])
+            if row is None:
+                raise LookupError("Unknown conversation.")
+            state = State.model_validate_json(row[1])
+            if text is not None:
+                followups.received(db, cid, text, for_ops=state.stage == "ops" and not is_stop(text))
+        return row[0], state
 
     def _save(self, cid: str, state: State):
         with closing(sqlite3.connect(self.tms.db_path)) as db, db:
@@ -160,7 +169,7 @@ class RescheduleChat:
 
     async def reply(self, cid: str, text: str) -> str | None:
         async with _locks.setdefault(cid, asyncio.Lock()):
-            awb, state = await asyncio.to_thread(self._read, cid)
+            awb, state = await asyncio.to_thread(self._read, cid, text)
             if state.stage == "opted_out":
                 return None
             if is_stop(text) or state.stage == "opt_out_pending":
@@ -173,7 +182,7 @@ class RescheduleChat:
                 stopped.stage = "opted_out"
                 await asyncio.to_thread(self._save, cid, stopped)
                 return stopped.say("stopped") if is_stop(text) else None
-            if state.stage in ("booked", "updated", "switched", "returned", "closed"):
+            if state.stage in ("booked", "updated", "switched", "returned", "closed", "ops"):
                 return None
 
             choice = language_choice(text)

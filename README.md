@@ -179,6 +179,36 @@ Run these tests offline with simulated TMS responses.
 .\.venv\Scripts\python.exe -m unittest tests.test_refusal tests.test_eval_api -v
 ```
 
+## Check reminders and silent conversations
+
+With `ENABLE_EVAL=true`, FastAPI checks for unanswered openings every ten
+seconds. The default `REMINDER_MINUTES=30` starts when a new conversation
+opens. The worker posts one reminder in the opening language. After another
+`HANDOFF_MINUTES=30` of silence, it moves the chat into the private SQLite
+`ops_queue` view and pauses the bot. Both settings take positive whole minutes.
+The second wait starts when the reminder was actually posted, even if a
+restart delayed it. Reopening the same NDR preserves the original timers.
+Existing chats without an opening timestamp are excluded.
+
+Chat clients can poll `GET /api/eval/conversations/{id}/reminder` to read
+the single reminder. Display it once per conversation. Repeated reads return
+the same item. Before it is due or after a reply, the result is
+`{"messages":[]}`. Clients must reopen the chat with the original key after
+a restart. This pilot uses the chat API for delivery and has no external
+messaging provider.
+
+Any customer reply before handoff stops the timers. After handoff, late
+replies go to `ops_replies` in the same private database. Desk queries must
+filter `ops_queue` by tenant scope and join replies on `cid`. STOP still
+registers the opt-out and removes the conversation from the active queue.
+Silence never triggers a shipment action.
+
+Test both waits, restarts, late replies and opt-out with a simulated clock.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_followups tests.test_eval_api -v
+```
+
 ## Check conversation memory offline
 
 ```powershell

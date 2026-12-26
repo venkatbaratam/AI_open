@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import threading
 import unittest
 from datetime import datetime
@@ -11,6 +12,7 @@ from uuid import uuid4
 
 import httpx
 
+from app import followups
 from app.main import create_app
 from app.tms import IST, TMSClient
 
@@ -29,7 +31,7 @@ class EvalTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.db = Path(__file__).with_name(f"{uuid4()}.sqlite3")
         self.addCleanup(self.db.unlink, missing_ok=True)
-        self.enterContext(patch("app.eval_api.TMSClient", side_effect=lambda key: TMSClient(key, self.db)))
+        self.enterContext(patch.dict(os.environ, {"TMS_DB_PATH": str(self.db)}))
         self.tms = self.enterContext(patch.object(TMSClient, "_send", return_value=ndr()))
         now = self.enterContext(patch("app.tms.datetime"))
         now.now.return_value = datetime(2026, 12, 25, 11, tzinfo=IST)
@@ -77,8 +79,41 @@ class EvalTests(unittest.IsolatedAsyncioTestCase):
         disabled = await self.client_for("")
         self.assertEqual((await disabled.post(START, json=BODY)).status_code, 404)
         self.assertEqual((await disabled.post(f"{START}/example/messages")).status_code, 404)
+        self.assertEqual((await disabled.get(f"{START}/example/reminder")).status_code, 404)
         self.assertNotIn(START, (await disabled.get("/openapi.json")).json()["paths"])
         self.tms.assert_not_called()
+
+    async def test_worker_posts_one_pollable_reminder_without_customer_input(self):
+        with patch("app.followups.time", return_value=0) as clock:
+            cid = (await self.start())["conversation_id"]
+            url = f"{START}/{cid}/reminder"
+            self.assertEqual((await self.http.get(url)).json(), {"messages": []})
+            clock.return_value = 1800
+            # A new worker finds outstanding reminders even before keys are restored.
+            done = threading.Event()
+            advance = followups.advance
+
+            def tick(*args):
+                advance(*args)
+                done.set()
+
+            with patch("app.followups.advance", side_effect=tick), patch.dict(
+                os.environ, {"REMINDER_MINUTES": "30", "HANDOFF_MINUTES": "30"}
+            ):
+                resumed = await self.client_for("true")
+                self.assertTrue(await asyncio.to_thread(done.wait, 3))
+            self.assertEqual((await resumed.get(url)).status_code, 404)
+            self.assertEqual((await self.start(resumed))["conversation_id"], cid)
+            result = await resumed.get(url)
+            self.assertEqual(result.headers["cache-control"], "no-store")
+            messages = result.json()["messages"]
+            self.assertEqual(len(messages), 1)
+            self.assertIn("reminder", messages[0]["text"])
+            self.assertEqual((await resumed.get(url)).json(), result.json())
+            await self.message(cid, "Hindi")
+            self.assertEqual((await resumed.get(url)).json(), {"messages": []})
+            self.assertEqual(self.model_calls, 0)
+            self.assertEqual(self.tms.call_count, 2)
 
     async def test_language_from_ndr_and_customer_across_both_endpoints(self):
         cases = [

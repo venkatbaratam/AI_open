@@ -62,6 +62,7 @@ def mentions_schedule(text: str) -> bool:
 
 _COPY = {
     "en": {
+        "reminder": "A quick reminder about your delivery. Please reply here if you need help.",
         "rto_choice": "The parcel wasn't accepted. To try delivery again, tell me a day and time. To send it back, reply RETURN.",
         "rto_terms": "I can't offer a discount, refund or free delivery. Choose another delivery time or reply RETURN to send the parcel back.",
         "rto_clarify": "Could someone else at home have placed the order? If you'd like to send it back, reply RETURN.",
@@ -101,6 +102,7 @@ _COPY = {
         "stopped": "You’ve been opted out of delivery messages.",
     },
     "hinglish": {
+        "reminder": "Aapki delivery ke liye ek reminder. Madad chahiye toh yahin reply karein.",
         "rto_choice": "Parcel accept nahi hua tha. Dobara delivery ke liye din aur time batayein. Wapas bhejne ke liye RETURN likhein.",
         "rto_terms": "Discount, refund ya free delivery offer nahi kar sakte. Doosra delivery time batayein ya wapas bhejne ke liye RETURN likhein.",
         "rto_clarify": "Kya ghar mein kisi aur ne order kiya tha? Wapas bhejna hai toh RETURN likhein.",
@@ -140,6 +142,7 @@ _COPY = {
         "stopped": "Ab aapko delivery ke messages nahi aayenge.",
     },
     "hi": {
+        "reminder": "आपकी डिलीवरी के बारे में याद दिला रहे हैं। मदद चाहिए तो कृपया यहीं जवाब दें।",
         "rto_choice": "पार्सल स्वीकार नहीं हुआ था। दोबारा डिलीवरी के लिए दिन और समय बताएं। लौटाने के लिए वापस लिखें।",
         "rto_terms": "हम छूट, रिफंड या मुफ्त डिलीवरी नहीं दे सकते। डिलीवरी का दूसरा समय बताएं या पार्सल लौटाने के लिए वापस लिखें।",
         "rto_clarify": "क्या घर में किसी और ने ऑर्डर किया था? पार्सल लौटाना हो तो वापस लिखें।",
@@ -179,6 +182,7 @@ _COPY = {
         "stopped": "अब आपको डिलीवरी के संदेश नहीं भेजे जाएंगे।",
     },
     "ta": {
+        "reminder": "உங்கள் டெலிவரி குறித்த நினைவூட்டல். உதவி தேவைப்பட்டால் இங்கே பதிலளிக்கவும்.",
         "rto_choice": "பார்சல் ஏற்கப்படவில்லை. மீண்டும் டெலிவரி செய்ய நாள் மற்றும் நேரத்தைச் சொல்லவும். திருப்பி அனுப்ப, திருப்பி அனுப்புங்கள் என எழுதவும்.",
         "rto_terms": "தள்ளுபடி, பணத்தைத் திருப்பித் தருவது அல்லது இலவச டெலிவரி வழங்க முடியாது. வேறு டெலிவரி நேரத்தைச் சொல்லவும் அல்லது திருப்பி அனுப்புங்கள் என எழுதவும்.",
         "rto_clarify": "வீட்டில் வேறு யாராவது ஆர்டர் செய்தார்களா? பார்சலைத் திருப்பி அனுப்ப விரும்பினால் திருப்பி அனுப்புங்கள் என எழுதவும்.",

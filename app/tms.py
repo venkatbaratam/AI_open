@@ -21,6 +21,10 @@ IST = timezone(timedelta(hours=5, minutes=30))
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "tms.sqlite3"
 
 
+def database_path() -> Path:
+    return Path(setting("TMS_DB_PATH", str(DEFAULT_DB)))
+
+
 def ist_today() -> date:
     return datetime.now(IST).date()
 
@@ -93,7 +97,7 @@ class TMSClient:
         if not self._key or any(c.isspace() for c in self._key):
             raise ValueError("Invalid TMS key")
         self._scope = hashlib.sha256(self._key.encode()).hexdigest()
-        self._db = Path(db_path if db_path is not None else setting("TMS_DB_PATH", str(DEFAULT_DB)))
+        self._db = Path(db_path) if db_path is not None else database_path()
         with _limits_lock:
             self._limit = _limits.setdefault(self._scope, _RateLimit())
 
