@@ -34,6 +34,28 @@ second PowerShell terminal.
 Expect HTTP 200 and `{"status":"ok"}`. This checks the web server only.
 No credentials are required. Press Ctrl+C in the server terminal to stop it.
 
+## Hosting the evaluation API
+
+Use Python 3.12 and one application instance with one worker. Install
+`requirements.txt` and configure the following on the host.
+
+- Store `GEMINI_API_KEY` as a service secret. The evaluator supplies the TMS
+  key in the start request, so the sandbox key can stay on your computer.
+- Set `ENABLE_EVAL=true` for grading.
+- Attach persistent storage and point `TMS_DB_PATH` to a file on it, for
+  example `/data/tms.sqlite3` when the volume is mounted at `/data`.
+
+On a Linux host that supplies `PORT`, use this shell command and check
+`/health` after deployment.
+
+```sh
+python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --workers 1 --no-access-log
+```
+
+SQLite preserves conversation state and write intents. A process restart
+clears evaluator keys, so an open conversation needs a new start request
+with the same AWB and key before the next message.
+
 ## Check the TMS sandbox
 
 Use the existing local tenant. On a fresh checkout, obtain a tenant key from

@@ -1,6 +1,7 @@
 """Offline TMS contract tests. All transport calls are replaced before use."""
 
 import json
+import os
 import sqlite3
 import unittest
 from contextlib import closing
@@ -17,6 +18,12 @@ def ok(data):
 
 
 class ClientTests(unittest.TestCase):
+    def test_persistent_database_setting_and_explicit_override(self):
+        mounted = self.db.parent / "mounted" / "tms.sqlite3"
+        with patch.dict(os.environ, TMS_DB_PATH=str(mounted)):
+            self.assertEqual(TMSClient(self.key).db_path, mounted)
+            self.assertEqual(TMSClient(self.key, self.db).db_path, self.db)
+
     def setUp(self):
         self.key = str(uuid4())
         self.db = Path(__file__).with_name(f"{uuid4()}.sqlite3")

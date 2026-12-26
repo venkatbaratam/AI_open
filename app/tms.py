@@ -14,6 +14,8 @@ from threading import Lock
 from urllib.parse import quote, urlencode
 from uuid import uuid4
 
+from app.config import setting
+
 HOST = "d2fx6o52qv8n2b.cloudfront.net"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "tms.sqlite3"
@@ -82,12 +84,12 @@ def _segment(value: str) -> str:
 
 
 class TMSClient:
-    def __init__(self, api_key: str, db_path: Path = DEFAULT_DB):
+    def __init__(self, api_key: str, db_path: Path | None = None):
         self._key = api_key.strip()
         if not self._key or any(c.isspace() for c in self._key):
             raise ValueError("Invalid TMS key")
         self._scope = hashlib.sha256(self._key.encode()).hexdigest()
-        self._db = Path(db_path)
+        self._db = Path(db_path if db_path is not None else setting("TMS_DB_PATH", str(DEFAULT_DB)))
         with _limits_lock:
             self._limit = _limits.setdefault(self._scope, _RateLimit())
 
