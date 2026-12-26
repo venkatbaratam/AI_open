@@ -83,7 +83,42 @@ The tests simulate Gemini and the TMS. They cover duplicate replies, a lost
 write response, a date expiring at midnight, and STOP during rescheduling.
 After an uncertain write, another YES retries the same request. STOP pauses
 outreach immediately, including when registering the opt-out fails.
-This module currently uses English prompts. It is not yet exposed over HTTP.
+This module currently uses English prompts.
+
+## Run the competition evaluation endpoints
+
+The routes are disabled by default. To run them locally, start one worker
+from PowerShell with the flag set in the same terminal.
+
+```powershell
+$env:ENABLE_EVAL = "true"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+In [Swagger UI](http://127.0.0.1:8000/docs), the evaluation routes appear
+alongside `GET /health`. Use only a sandbox shipment for live testing.
+
+| POST route | Request | Successful response |
+| --- | --- | --- |
+| `/api/eval/conversations` | `{"awb":"<awb>","tms_api_key":"<key>"}` | `{"conversation_id":"<id>","messages":[{"text":"..."}]}` |
+| `/api/eval/conversations/{id}/messages` | `{"text":"Tomorrow evening"}` | `{"messages":[{"text":"..."}]}` |
+
+The first request reads the NDR using the submitted key. The second waits
+for the turn to finish, including TMS writes. Confirming a valid proposal
+can reschedule a shipment. STOP can register an opt-out. When the bot has
+no reply, the response is `{"messages":[]}`.
+
+The server holds evaluator keys in memory. After a restart, send the first
+request again with the original AWB and key to reopen the stored conversation
+for an open NDR. Keep keys and conversation IDs out of screenshots and logs.
+Stop the server with Ctrl+C and run `Remove-Item Env:ENABLE_EVAL` to clear
+the flag in that terminal.
+
+To check both routes without a server, real API keys or sandbox writes, run
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_eval_api -v
+```
 
 ## Test the API, Gemini and TMS client offline
 

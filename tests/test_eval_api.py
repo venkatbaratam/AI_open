@@ -1,0 +1,166 @@
+"""Exercise the competition contract over ASGI, with no external traffic."""
+
+import asyncio
+import json
+import threading
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+
+from app.main import create_app
+from app.tms import IST, TMSClient
+
+START = "/api/eval/conversations"
+BODY = {"awb": "TEST-A", "tms_api_key": "fake-evaluator-key"}
+
+
+def ndr():
+    return 200, None, json.dumps({"data": [{
+        "ndr_id": "NDR-1", "awb": "TEST-A", "status": "open",
+        "reason_code": "CUSTOMER_NOT_REACHABLE",
+    }]}).encode()
+
+
+class EvalTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.db = Path(__file__).with_name(f"{uuid4()}.sqlite3")
+        self.addCleanup(self.db.unlink, missing_ok=True)
+        self.enterContext(patch("app.eval_api.TMSClient", side_effect=lambda key: TMSClient(key, self.db)))
+        self.tms = self.enterContext(patch.object(TMSClient, "_send", return_value=ndr()))
+        now = self.enterContext(patch("app.tms.datetime"))
+        now.now.return_value = datetime(2026, 12, 25, 11, tzinfo=IST)
+        self.enterContext(patch("app.gemini.setting", side_effect=lambda name, default="": default or "test"))
+        self.model_calls = 0
+        self.http = await self.client_for("true")
+
+    async def client_for(self, flag):
+        with patch("app.main.setting", return_value=flag):
+            api = create_app()
+        provider = httpx.AsyncClient(transport=httpx.MockTransport(self.model))
+        with patch("app.eval_api.httpx.AsyncClient", return_value=provider):
+            await self.enterAsyncContext(api.router.lifespan_context(api))
+        self.addAsyncCleanup(provider.aclose)
+        return await self.enterAsyncContext(
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test")
+        )
+
+    def model(self, request):
+        self.model_calls += 1
+        text = '{"intent":"reschedule","day_offset":1,"slot":"evening"}'
+        return httpx.Response(200, json={"candidates": [{
+            "finishReason": "STOP", "content": {"parts": [{"text": text}]},
+        }]})
+
+    async def start(self, client=None, body=BODY):
+        result = await (client or self.http).post(START, json=body)
+        self.assertEqual(result.status_code, 200)
+        data = result.json()
+        self.assertEqual(set(data), {"conversation_id", "messages"})
+        self.assertTrue(data["conversation_id"])
+        self.assertNotIn(body["tms_api_key"], result.text)
+        return data
+
+    async def message(self, cid, text):
+        response = await self.http.post(f"{START}/{cid}/messages", json={"text": text})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.json()), {"messages"})
+        rows = response.json()["messages"]
+        for row in rows:
+            self.assertEqual(set(row), {"text"})
+        return rows
+
+    async def test_disabled_routes_are_not_exposed(self):
+        disabled = await self.client_for("")
+        self.assertEqual((await disabled.post(START, json=BODY)).status_code, 404)
+        self.assertEqual((await disabled.post(f"{START}/example/messages")).status_code, 404)
+        self.assertNotIn(START, (await disabled.get("/openapi.json")).json()["paths"])
+        self.tms.assert_not_called()
+
+    async def test_contract_waits_for_the_confirmed_write(self):
+        opened = await self.start()
+        self.assertEqual(set(opened["messages"][0]), {"text"})
+        cid = opened["conversation_id"]
+        method, path, _, headers = self.tms.call_args.args
+        self.assertEqual((method, path), ("GET", "/ndr?awb=TEST-A"))
+        self.assertEqual(headers["Authorization"], "Bearer fake-evaluator-key")
+        prompt = await self.message(cid, "Tomorrow evening")
+        self.assertIn("2026-12-26", prompt[0]["text"])
+        self.assertIn("evening", prompt[0]["text"])
+        self.tms.assert_called_once()
+
+        started = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def delayed_write(method, path, body, headers):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(timeout=5):
+                raise AssertionError("Test did not release the write")
+            return 200, None, b"{}"
+
+        self.tms.side_effect = delayed_write
+        task = asyncio.create_task(self.message(cid, "Yes, correct"))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=3)
+            self.assertFalse(task.done())
+        finally:
+            release.set()
+        self.assertIn("scheduled", (await task)[0]["text"])
+        method, path, body, headers = self.tms.call_args.args
+        self.assertEqual((method, path), ("POST", "/shipments/TEST-A/reattempt"))
+        self.assertEqual(headers["Authorization"], "Bearer fake-evaluator-key")
+        self.assertEqual(json.loads(body)["slot"], "evening")
+        self.assertEqual(await self.message(cid, "Yes"), [])
+        self.assertEqual(self.tms.call_count, 2)
+
+    async def test_restart_and_lost_response_reuse_conversation_and_key(self):
+        cid = (await self.start())["conversation_id"]
+        await self.message(cid, "Tomorrow evening")
+        self.http = await self.client_for("1")
+        missing = await self.http.post(f"{START}/{cid}/messages", json={"text": "yes"})
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual((await self.start())["conversation_id"], cid)
+        self.tms.side_effect = [TimeoutError(), (200, None, b"{}")]
+        with patch("app.tms.time.sleep"):
+            self.assertIn("scheduled", (await self.message(cid, "yes"))[0]["text"])
+        write, retry = self.tms.call_args_list[-2:]
+        self.assertEqual(write, retry)
+        self.assertIn("Idempotency-Key", write.args[3])
+        self.assertNotIn(BODY["tms_api_key"].encode(), self.db.read_bytes())
+
+    async def test_stop_is_scoped_to_the_supplied_tenant(self):
+        first = (await self.start())["conversation_id"]
+        second = (await self.start(body={**BODY, "tms_api_key": "other-key"}))["conversation_id"]
+        self.assertNotEqual(first, second)
+        self.tms.return_value = (204, None, b"")
+        self.assertIn("opted out", (await self.message(first, "STOP"))[0]["text"])
+        self.assertEqual(self.tms.call_args.args[1], "/shipments/TEST-A/opt-out")
+        self.assertEqual(self.tms.call_args.args[3]["Authorization"], "Bearer fake-evaluator-key")
+        self.assertEqual(await self.message(first, "Tomorrow evening"), [])
+        self.assertEqual(self.model_calls, 0)
+        self.assertTrue(await self.message(second, "Tomorrow evening"))
+
+    async def test_missing_ndr_and_failed_tms_authentication(self):
+        self.tms.side_effect = [(200, None, b'{"data":[]}'), (403, None, b"private error")]
+        for code in (404, 403):
+            response = await self.http.post(START, json=BODY)
+            self.assertEqual(response.status_code, code)
+            self.assertNotIn("private", response.text)
+            self.assertNotIn(BODY["tms_api_key"], response.text)
+
+    async def test_invalid_inputs_never_echo_secrets_or_reach_tms(self):
+        for payload in ({"tms_api_key": "secret"}, {"awb": " ", "tms_api_key": "secret"},
+                        {"awb": "A", "tms_api_key": "secret key"}):
+            response = await self.http.post(START, json=payload)
+            self.assertEqual(response.status_code, 422)
+            self.assertNotIn("secret", response.text)
+        url = f"{START}/unknown/messages"
+        invalid = await self.http.post(url, json={"text": {"private": "secret"}})
+        self.assertEqual(invalid.status_code, 422)
+        self.assertNotIn("secret", invalid.text)
+        self.assertEqual((await self.http.post(url, json={"text": "YES"})).status_code, 404)
+        self.tms.assert_not_called()
