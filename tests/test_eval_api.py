@@ -120,6 +120,32 @@ class EvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.model_calls, 1)
         self.tms.assert_called_once()
 
+    async def test_cod_switch_or_reschedule_uses_only_the_selected_action(self):
+        item = json.loads(ndr()[2])["data"][0]
+        item.update(reason_code="COD_NOT_READY", payment_mode="COD")
+        for action in ("payment-mode", "reattempt"):
+            item["ndr_id"] = f"NDR-{action}"
+            self.tms.return_value = (200, None, json.dumps({"data": [item]}).encode())
+            opened = await self.start(body={**BODY, "tms_api_key": f"test-{action}"})
+            self.assertIn("payment link", opened["messages"][0]["text"])
+            cid = opened["conversation_id"]
+            self.tms.reset_mock()
+            prompt = await self.message(cid, "Send me a UPI link, I will pay now")
+            self.assertIn("Reply YES", prompt[0]["text"])
+            self.assertEqual(self.model_calls, 0)
+            if action == "reattempt":
+                await self.message(cid, "No")
+                proposed = await self.message(cid, "Tomorrow evening")
+                self.assertIn("evening", proposed[0]["text"])
+                self.assertEqual(self.model_calls, 1)
+            self.tms.assert_not_called()
+            self.tms.return_value = (200, None, b"{}")
+            result = await self.message(cid, "Yes, correct")
+            self.assertIn("now prepaid" if action == "payment-mode" else "scheduled",
+                          result[0]["text"])
+            self.tms.assert_called_once()
+            self.assertEqual(self.tms.call_args.args[:2], ("POST", f"/shipments/TEST-A/{action}"))
+
     async def test_address_correction_stays_local_and_writes_only_after_confirmation(self):
         item = json.loads(ndr()[2])["data"][0]
         item.update(reason_code="ADDRESS_ISSUE", address={"city": "Chennai"})

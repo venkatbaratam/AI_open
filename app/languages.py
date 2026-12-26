@@ -11,7 +11,7 @@ _NAMES: dict[str, Language] = {
 }
 _HINGLISH = set("""
     aaj kal parso parson subah dopahar dopehar shaam sham haan nahi nahin
-    sahi hai chahiye bhejo bhej theek karo karna ghar bhaiya
+    sahi hai chahiye bhejo bhej theek karo karna ghar bhaiya toh lunga hoon
 """.split())
 _ENGLISH = set("today tomorrow morning afternoon evening deliver reschedule instead".split())
 
@@ -36,13 +36,22 @@ def reply_language(text: str, current: Language | None) -> Language:
     words = set(re.findall("[a-z]+", text.casefold()))
     if words & _HINGLISH:
         return "hinglish"
-    if words & _ENGLISH or "address is" in text.casefold() or "full address" in text.casefold():
+    if words & _ENGLISH or any(phrase in text.casefold() for phrase in (
+        "address is", "full address", "send me", "can i pay", "give me", "i will pay",
+    )):
         return "en"
     return current or "en"
 
 
 _COPY = {
     "en": {
+        "cod_offer": "We couldn't collect cash at delivery. Would you like to pay online using a payment link?",
+        "cod_confirming": "Switch from cash on delivery to prepaid? Our delivery system will send a payment link. Reply YES to confirm.",
+        "cod_pending": "The switch to prepaid is still unconfirmed. Reply YES to retry the same request.",
+        "cod_switched": "Your payment mode is now prepaid. Please complete payment using the link from our delivery system.",
+        "cod_options": "No change made. You can request a payment link or tell me a day and time for another delivery attempt.",
+        "cod_terms": "I can't offer a discount, refund or free delivery. You can choose another delivery time or contact support for a return.",
+        "cod_unavailable": "I can't verify cash on delivery for this shipment. Please contact support before paying.",
         "ask_address": "We need a corrected delivery address. Please send the house or flat number, street, nearby landmark and six-digit pincode.",
         "ask_landmark": "What landmark is nearby?",
         "ask_city": "Which city is this in?",
@@ -68,6 +77,13 @@ _COPY = {
         "stopped": "You’ve been opted out of delivery messages.",
     },
     "hinglish": {
+        "cod_offer": "Delivery ke waqt cash nahi mil paaya. Kya aap payment link se online pay karna chahenge?",
+        "cod_confirming": "Cash on delivery se prepaid par switch karein? Delivery system payment link bhejega. Confirm karne ke liye Haan likhein.",
+        "cod_pending": "Prepaid ka change abhi confirm nahi hua. Usi request ko dobara try karne ke liye Haan likhein.",
+        "cod_switched": "Payment mode ab prepaid hai. Delivery system ke link se payment complete karein.",
+        "cod_options": "Koi change nahi kiya. Payment link maang sakte hain ya dobara delivery ke liye din aur time batayein.",
+        "cod_terms": "Discount, refund ya free delivery offer nahi kar sakte. Doosra delivery time chunein ya return ke liye support se baat karein.",
+        "cod_unavailable": "Is shipment ka COD verify nahi ho paaya. Pay karne se pehle support se baat karein.",
         "ask_address": "Delivery ka address theek karna hai. House ya flat number, street, paas ka landmark aur 6 digit ka pincode bhejein.",
         "ask_landmark": "Paas ka landmark kya hai?",
         "ask_city": "Yeh kis city mein hai?",
@@ -93,6 +109,13 @@ _COPY = {
         "stopped": "Ab aapko delivery ke messages nahi aayenge.",
     },
     "hi": {
+        "cod_offer": "डिलीवरी के समय नकद भुगतान नहीं हो पाया। क्या आप भुगतान लिंक से ऑनलाइन भुगतान करना चाहेंगे?",
+        "cod_confirming": "नकद की जगह प्रीपेड चुनें? हमारा डिलीवरी सिस्टम भुगतान लिंक भेजेगा। पुष्टि के लिए हाँ लिखें।",
+        "cod_pending": "प्रीपेड बदलाव की पुष्टि नहीं हुई है। उसी अनुरोध को फिर से भेजने के लिए हाँ लिखें।",
+        "cod_switched": "भुगतान का तरीका अब प्रीपेड है। कृपया डिलीवरी सिस्टम से मिले लिंक से भुगतान पूरा करें।",
+        "cod_options": "कोई बदलाव नहीं हुआ। भुगतान लिंक माँगें या दोबारा डिलीवरी के लिए दिन और समय बताएं।",
+        "cod_terms": "हम छूट, रिफंड या मुफ्त डिलीवरी नहीं दे सकते। डिलीवरी का दूसरा समय चुनें या वापसी के लिए सहायता टीम से बात करें।",
+        "cod_unavailable": "इस डिलीवरी के लिए नकद भुगतान का विकल्प जाँच नहीं पाया। भुगतान से पहले सहायता टीम से बात करें।",
         "ask_address": "डिलीवरी का पता ठीक करना है। कृपया मकान या फ़्लैट नंबर, गली, पास की कोई पहचान और छह अंकों का पिनकोड भेजें।",
         "ask_landmark": "पास की कोई पहचान बताएं।",
         "ask_city": "यह किस शहर में है?",
@@ -118,6 +141,13 @@ _COPY = {
         "stopped": "अब आपको डिलीवरी के संदेश नहीं भेजे जाएंगे।",
     },
     "ta": {
+        "cod_offer": "டெலிவரியின்போது பணம் பெற முடியவில்லை. இணைப்பு மூலம் ஆன்லைனில் பணம் செலுத்த விரும்புகிறீர்களா?",
+        "cod_confirming": "டெலிவரியில் பணம் கொடுப்பதை முன்பணம் செலுத்தும் முறைக்கு மாற்றலாமா? எங்கள் டெலிவரி அமைப்பு கட்டண இணைப்பை அனுப்பும். உறுதிப்படுத்த ஆம் எனப் பதிலளிக்கவும்.",
+        "cod_pending": "முன்பணம் செலுத்தும் மாற்றம் இன்னும் உறுதியாகவில்லை. மீண்டும் முயற்சிக்க ஆம் எனப் பதிலளிக்கவும்.",
+        "cod_switched": "கட்டண முறை முன்பணமாக மாற்றப்பட்டது. டெலிவரி அமைப்பிலிருந்து வரும் இணைப்பைப் பயன்படுத்திப் பணம் செலுத்தவும்.",
+        "cod_options": "மாற்றம் செய்யவில்லை. கட்டண இணைப்பைக் கேட்கலாம் அல்லது மீண்டும் டெலிவரி செய்ய நாள் மற்றும் நேரத்தைச் சொல்லலாம்.",
+        "cod_terms": "தள்ளுபடி, பணத்தைத் திருப்பித் தருவது அல்லது இலவச டெலிவரி வழங்க முடியாது. வேறு டெலிவரி நேரத்தைத் தேர்வு செய்யவும் அல்லது திருப்பி அனுப்ப உதவிக் குழுவைத் தொடர்பு கொள்ளவும்.",
+        "cod_unavailable": "இந்த ஆர்டருக்கான பணம் செலுத்தும் முறையைச் சரிபார்க்க முடியவில்லை. பணம் செலுத்தும் முன் உதவிக் குழுவைத் தொடர்பு கொள்ளவும்.",
         "ask_address": "டெலிவரி முகவரியைச் சரிசெய்ய வேண்டும். வீட்டு எண், தெரு, அருகிலுள்ள அடையாளம் மற்றும் ஆறு இலக்க பின்கோடை அனுப்பவும்.",
         "ask_landmark": "அருகிலுள்ள அடையாளம் என்ன?",
         "ask_city": "இது எந்த நகரத்தில் உள்ளது?",

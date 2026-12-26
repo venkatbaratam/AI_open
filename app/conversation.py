@@ -15,13 +15,15 @@ from pydantic import BaseModel
 from app.address import AddressDraft
 from app.gemini import GeminiError, interpret_schedule, is_stop
 from app.languages import Language, language_choice, preferred_language, render, reply_language
+from app.payment import payment_intent
 from app.tms import PincodeError, TMSClient, TMSError, ist_today, valid_reattempt_day
 
 
 class State(BaseModel):
     language: Language | None = None
-    stage: Literal["collecting", "confirming", "pending", "booked", "updated",
+    stage: Literal["collecting", "confirming", "pending", "booked", "updated", "switched",
                    "opt_out_pending", "opted_out"] = "collecting"
+    cod: Literal["offer", "options", "terms", "schedule", "unavailable"] | None = None
     address: AddressDraft | None = None
     day: date | None = None
     slot: Literal["morning", "afternoon", "evening"] | None = None
@@ -33,6 +35,9 @@ class State(BaseModel):
     def prompt(self) -> str | None:
         if self.stage in ("opt_out_pending", "opted_out"):
             return None
+        if self.cod and self.cod != "schedule":
+            key = self.cod if self.stage == "collecting" else self.stage
+            return self.say(f"cod_{key}")
         if self.address:
             if self.stage == "collecting":
                 return self.say(self.address.missing() or "ask_address")
@@ -55,6 +60,24 @@ class State(BaseModel):
         if self.language is None:
             parts.append("Reply in English, Hinglish, हिंदी or தமிழ்.")
         return " ".join(parts)
+
+    def choose_payment(self, text: str, answer: str) -> None:
+        """Choose a new proposal. A change of plan cancels any earlier confirmation."""
+        intent = payment_intent(text)
+        self.stage = "collecting"
+        if intent == "schedule" or (
+            self.cod == "schedule" and intent == "unclear" and answer not in _NO
+        ):
+            self.cod = "schedule"
+            return
+        self.day = self.slot = None
+        if intent == "terms":
+            self.cod = "terms"
+        elif intent == "online" or (self.cod == "offer" and answer in _YES):
+            self.cod = "offer"
+            self.stage = "confirming"
+        else:
+            self.cod = "options"
 
 
 # Check the entire original reply. A model prediction alone cannot authorize a write.
@@ -80,12 +103,15 @@ class RescheduleChat:
             """)
 
     def start(self, awb: str, ndr_id: str, *, language: str | None = None,
-              reason: str | None = None, city: str = "") -> tuple[str, str | None]:
+              reason: str | None = None, city: str = "",
+              payment_mode: str | None = None) -> tuple[str, str | None]:
         """A repeated poll for the same NDR resumes its existing state."""
         if not awb.strip() or not ndr_id.strip():
             raise ValueError("Shipment and NDR identifiers are required.")
         address = AddressDraft(city=city.strip()) if reason == "ADDRESS_ISSUE" else None
         initial = State(language=preferred_language(language), address=address)
+        if reason == "COD_NOT_READY":
+            initial.cod = "offer" if (payment_mode or "").strip().upper() == "COD" else "unavailable"
         with closing(sqlite3.connect(self.tms.db_path)) as db, db:
             db.execute("""
                 INSERT INTO conversations (id, scope, ndr_id, awb, state)
@@ -99,8 +125,14 @@ class RescheduleChat:
                 raise ValueError("Shipment mismatch for this NDR.")
             state = State.model_validate_json(data)
             # Older releases treated all new reports as reschedules.
-            if address and state.address is None and state.stage in ("collecting", "confirming"):
-                state = State(language=state.language or initial.language, address=address)
+            reset_cod = initial.cod and (
+                state.cod is None or (initial.cod == "unavailable") != (state.cod == "unavailable")
+            )
+            if state.stage in ("collecting", "confirming") and (
+                (address and state.address is None) or reset_cod
+            ):
+                initial.language = state.language or initial.language
+                state = initial
                 db.execute("UPDATE conversations SET state=? WHERE id=?", (state.model_dump_json(), cid))
         return cid, state.opening(reason)
 
@@ -132,7 +164,7 @@ class RescheduleChat:
                 stopped.stage = "opted_out"
                 await asyncio.to_thread(self._save, cid, stopped)
                 return stopped.say("stopped") if is_stop(text) else None
-            if state.stage in ("booked", "updated"):
+            if state.stage in ("booked", "updated", "switched"):
                 return None
 
             choice = language_choice(text)
@@ -141,13 +173,21 @@ class RescheduleChat:
             state.language = language
             answer = re.sub(r"[\s,!.।]+", " ", text.casefold()).strip()
             if answer in _YES and state.stage in ("confirming", "pending"):
+                if state.cod == "offer":
+                    return await self._switch_to_prepaid(cid, awb, state)
                 if state.address:
                     return await self._update_address(cid, awb, state)
                 return await self._book(cid, awb, state)
-            if choice or state.stage == "pending" or answer in _YES:
+            if (choice or state.stage == "pending" or state.cod == "unavailable"
+                    or (answer in _YES and state.cod != "offer")):
                 if changed:
                     await asyncio.to_thread(self._save, cid, state)
                 return state.prompt()
+            if state.cod:
+                state.choose_payment(text, answer)
+                if state.cod != "schedule":
+                    await asyncio.to_thread(self._save, cid, state)
+                    return state.prompt()
             if state.address:
                 return await self._collect_address(cid, state, text, answer in _NO)
             if answer in _NO:
@@ -161,7 +201,7 @@ class RescheduleChat:
                 proposal.day_offset is None and proposal.slot is None
             ):
                 # An unrecognized correction must not leave an old booking confirmable.
-                await asyncio.to_thread(self._save, cid, State(language=language))
+                await asyncio.to_thread(self._save, cid, State(language=language, cod=state.cod))
                 return state.say("unclear")
 
             today = ist_today()
@@ -177,6 +217,17 @@ class RescheduleChat:
             state.stage = "confirming" if state.day and state.slot else "collecting"
             await asyncio.to_thread(self._save, cid, state)
             return state.prompt()
+
+    async def _switch_to_prepaid(self, cid: str, awb: str, state: State) -> str:
+        state.stage = "pending"
+        await asyncio.to_thread(self._save, cid, state)
+        try:
+            await asyncio.to_thread(self.tms.switch_to_prepaid, awb, intent_id=f"{cid}:prepaid")
+        except TMSError:
+            return state.prompt()
+        state.stage = "switched"
+        await asyncio.to_thread(self._save, cid, state)
+        return state.prompt()
 
     async def _collect_address(self, cid: str, state: State, text: str, declined: bool) -> str:
         draft = state.address
@@ -225,7 +276,7 @@ class RescheduleChat:
         return state.prompt()
 
     async def _ask_new_day(self, cid: str, state: State) -> str:
-        await asyncio.to_thread(self._save, cid, State(slot=state.slot, language=state.language))
+        await asyncio.to_thread(self._save, cid, State(slot=state.slot, language=state.language, cod=state.cod))
         return state.say("invalid")
 
     async def _book(self, cid: str, awb: str, state: State) -> str:

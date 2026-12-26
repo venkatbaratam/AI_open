@@ -109,6 +109,13 @@ with simulated Gemini and TMS responses.
 .\.venv\Scripts\python.exe -m unittest tests.test_conversation tests.test_eval_api -v
 ```
 
+For a separate live scheduling check, run the following command. It sends
+one synthetic example per language to Gemini and makes no TMS requests.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.probe_gemini --multilingual
+```
+
 ## Check address corrections
 
 For an `ADDRESS_ISSUE` report, the chat asks for a numbered house or flat,
@@ -131,11 +138,23 @@ Run these tests with simulated TMS responses and no live writes.
 .\.venv\Scripts\python.exe -m unittest tests.test_address tests.test_eval_api -v
 ```
 
-For a separate live extraction check, run the following command. It sends
-one synthetic example per language to Gemini and makes no TMS requests.
+## Check switching from cash to prepaid
+
+For a `COD_NOT_READY` report, the chat checks that the NDR lists the payment
+mode as `COD`. A request such as “Can I pay online?” prompts the customer
+to confirm the switch. Only a separate confirmation sends
+`{"mode":"prepaid"}` to the shipment's payment-mode endpoint. The TMS sends
+the link. The chat never collects payment or confirms that money was received.
+
+The app handles common payment phrases locally in the four pilot languages.
+Customers can decline and request a different delivery time. Requests for
+discounts, refunds or free delivery cancel any earlier proposal. An uncertain
+write stays pending, and a retry uses the same idempotency key.
+
+Check these flows offline with simulated TMS responses.
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.probe_gemini --multilingual
+.\.venv\Scripts\python.exe -m unittest tests.test_payment tests.test_eval_api -v
 ```
 
 ## Check conversation memory offline
@@ -174,7 +193,8 @@ alongside `GET /health`. Use only a sandbox shipment for live testing.
 
 The first request reads the NDR using the submitted key. The second waits
 for the turn to finish, including TMS writes. Confirming a valid proposal
-can reschedule a shipment or update its address. STOP can register an opt-out. When the bot has
+can reschedule a shipment, update its address or switch it to prepaid.
+STOP can register an opt-out. When the bot has
 no reply, the response is `{"messages":[]}`.
 
 The server holds evaluator keys in memory. After a restart, send the first
