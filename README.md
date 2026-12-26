@@ -36,8 +36,11 @@ No credentials are required. Press Ctrl+C in the server terminal to stop it.
 
 ## Hosting the evaluation API
 
-Use Python 3.12 and one application instance with one worker. Install
-`requirements.txt` and configure the following on the host.
+On Railway, use the repository root as the service root. Railpack reads
+`.python-version` and `requirements.txt` for the Python build and uses the
+Uvicorn command in `railpack.json`. Leave the custom start command blank
+and use one service instance. Set the health check path to `/health`.
+Configure the following on the host.
 
 - Store `GEMINI_API_KEY` as a service secret. The evaluator supplies the TMS
   key in the start request, so the sandbox key can stay on your computer.
