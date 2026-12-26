@@ -144,6 +144,10 @@ class ClientTests(unittest.TestCase):
 
     def test_address_requires_serviceability(self):
         address = dict(line1="1 Test", landmark="Test", city="Test", pincode="123456")
+        for code in ("12345", "1234567", "12A456"):
+            with self.assertRaises(ValueError):
+                self.client.update_address("A", **{**address, "pincode": code}, intent_id="address")
+        self.send.assert_not_called()
         for valid, served in [(False, True), (True, False)]:
             self.send.return_value = ok({"pincode": "123456", "valid": valid, "serviceable": served})
             with self.assertRaises(ValueError):

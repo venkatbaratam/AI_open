@@ -72,8 +72,11 @@ def start_conversation(body: StartRequest, request: Request) -> Started:
     try:
         customer = ndr.get("customer")
         language = customer.get("preferred_language") if isinstance(customer, dict) else None
+        address = ndr.get("address")
+        city = address.get("city") if isinstance(address, dict) else None
         cid, opening = chat.start(
-            body.awb, ndr_id, language=language, reason=ndr.get("reason_code")
+            body.awb, ndr_id, language=language, reason=ndr.get("reason_code"),
+            city=city if isinstance(city, str) else "",
         )
     except ValueError:
         raise HTTPException(502, "Inconsistent shipment and NDR.") from None

@@ -37,6 +37,10 @@ class TMSError(Exception):
         self.status = status
 
 
+class PincodeError(ValueError):
+    """The address cannot be submitted with this pincode."""
+
+
 class _RateLimit:
     def __init__(self):
         self.lock = Lock()
@@ -241,9 +245,11 @@ class TMSClient:
                        pincode: str, intent_id: str):
         if not all(v.strip() for v in (line1, landmark, city, pincode)):
             raise ValueError("Incomplete delivery address")
+        if len(pincode) != 6 or not pincode.isascii() or not pincode.isdigit():
+            raise PincodeError("Pincode must be six digits")
         area = self.pincode(pincode)
         if not area["valid"] or not area["serviceable"]:
-            raise ValueError("Pincode is invalid or outside the service area")
+            raise PincodeError("Pincode is invalid or outside the service area")
         self._write(intent_id, awb, "address", {
             "line1": line1, "landmark": landmark, "city": city, "pincode": pincode,
         })

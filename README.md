@@ -109,6 +109,28 @@ with simulated Gemini and TMS responses.
 .\.venv\Scripts\python.exe -m unittest tests.test_conversation tests.test_eval_api -v
 ```
 
+## Check address corrections
+
+For an `ADDRESS_ISSUE` report, the chat asks for a numbered house or flat,
+street, landmark and six-digit pincode. It uses the city from the NDR and
+asks for it if missing. A customer can also include `city: Chennai` to
+correct it. The local parser recognizes common address formats in the four
+pilot languages. Unfamiliar wording may require a clearer reply. Address
+turns bypass Gemini. SQLite holds private drafts and write intents.
+
+For example, send `Flat 7, Pine Road, near Green Park, pin 56003`, then
+`560038`. The chat keeps the earlier details and checks the corrected
+pincode with the TMS. It shows the complete address for confirmation only
+when the code is valid and serviceable. After an explicit yes, the client
+checks serviceability again before posting the address. If the write
+response is lost, retries reuse the saved payload and idempotency key.
+
+Run these tests with simulated TMS responses and no live writes.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_address tests.test_eval_api -v
+```
+
 For a separate live extraction check, run the following command. It sends
 one synthetic example per language to Gemini and makes no TMS requests.
 
@@ -152,7 +174,7 @@ alongside `GET /health`. Use only a sandbox shipment for live testing.
 
 The first request reads the NDR using the submitted key. The second waits
 for the turn to finish, including TMS writes. Confirming a valid proposal
-can reschedule a shipment. STOP can register an opt-out. When the bot has
+can reschedule a shipment or update its address. STOP can register an opt-out. When the bot has
 no reply, the response is `{"messages":[]}`.
 
 The server holds evaluator keys in memory. After a restart, send the first

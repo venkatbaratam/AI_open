@@ -36,13 +36,22 @@ def reply_language(text: str, current: Language | None) -> Language:
     words = set(re.findall("[a-z]+", text.casefold()))
     if words & _HINGLISH:
         return "hinglish"
-    if words & _ENGLISH:
+    if words & _ENGLISH or "address is" in text.casefold() or "full address" in text.casefold():
         return "en"
     return current or "en"
 
 
 _COPY = {
     "en": {
+        "ask_address": "We need a corrected delivery address. Please send the house or flat number, street, nearby landmark and six-digit pincode.",
+        "ask_landmark": "What landmark is nearby?",
+        "ask_city": "Which city is this in?",
+        "ask_pin": "Please send the correct six-digit pincode.",
+        "unserved": "We can't deliver to that pincode. Please send another delivery address and pincode.",
+        "pin_error": "I couldn't check that pincode. Please send it again.",
+        "address_confirming": "Use this delivery address? {address}. Reply YES to confirm or send a correction.",
+        "address_pending": "The address update is unconfirmed. Reply YES to retry the same update.",
+        "address_updated": "Your delivery address has been updated.",
         "morning": "morning", "afternoon": "afternoon", "evening": "evening",
         "CUSTOMER_NOT_REACHABLE": "We couldn’t reach you for your delivery.",
         "FUTURE_DELIVERY_REQUESTED": "You asked for a later delivery.",
@@ -59,6 +68,15 @@ _COPY = {
         "stopped": "You’ve been opted out of delivery messages.",
     },
     "hinglish": {
+        "ask_address": "Delivery ka address theek karna hai. House ya flat number, street, paas ka landmark aur 6 digit ka pincode bhejein.",
+        "ask_landmark": "Paas ka landmark kya hai?",
+        "ask_city": "Yeh kis city mein hai?",
+        "ask_pin": "Sahi 6 digit ka pincode bhejein.",
+        "unserved": "Is pincode par delivery nahi hoti. Doosra address aur pincode bhejein.",
+        "pin_error": "Pincode check nahi ho paaya. Dobara bhejein.",
+        "address_confirming": "Delivery ka address sahi hai? {address}. Haan likhein ya correction bhejein.",
+        "address_pending": "Address update confirm nahi hua. Dobara try karne ke liye Haan likhein.",
+        "address_updated": "Aapka delivery address update ho gaya hai.",
         "morning": "subah", "afternoon": "dopahar", "evening": "shaam",
         "CUSTOMER_NOT_REACHABLE": "Delivery ke waqt aapse baat nahi ho paayi.",
         "FUTURE_DELIVERY_REQUESTED": "Aapne delivery baad mein maangi thi.",
@@ -75,6 +93,15 @@ _COPY = {
         "stopped": "Ab aapko delivery ke messages nahi aayenge.",
     },
     "hi": {
+        "ask_address": "डिलीवरी का पता ठीक करना है। कृपया मकान या फ़्लैट नंबर, गली, पास की कोई पहचान और छह अंकों का पिनकोड भेजें।",
+        "ask_landmark": "पास की कोई पहचान बताएं।",
+        "ask_city": "यह किस शहर में है?",
+        "ask_pin": "कृपया छह अंकों का सही पिनकोड भेजें।",
+        "unserved": "इस पिनकोड पर डिलीवरी नहीं होती। कृपया दूसरा पता और पिनकोड भेजें।",
+        "pin_error": "पिनकोड की जाँच नहीं हो पाई। कृपया इसे फिर से भेजें।",
+        "address_confirming": "क्या डिलीवरी का यह पता सही है? {address}। हाँ लिखें या सुधार भेजें।",
+        "address_pending": "पता बदलने की पुष्टि नहीं हुई है। फिर से कोशिश करने के लिए हाँ लिखें।",
+        "address_updated": "आपका डिलीवरी का पता बदल दिया गया है।",
         "morning": "सुबह", "afternoon": "दोपहर", "evening": "शाम",
         "CUSTOMER_NOT_REACHABLE": "डिलीवरी के समय आपसे संपर्क नहीं हो पाया।",
         "FUTURE_DELIVERY_REQUESTED": "आपने बाद में डिलीवरी करने को कहा था।",
@@ -91,6 +118,15 @@ _COPY = {
         "stopped": "अब आपको डिलीवरी के संदेश नहीं भेजे जाएंगे।",
     },
     "ta": {
+        "ask_address": "டெலிவரி முகவரியைச் சரிசெய்ய வேண்டும். வீட்டு எண், தெரு, அருகிலுள்ள அடையாளம் மற்றும் ஆறு இலக்க பின்கோடை அனுப்பவும்.",
+        "ask_landmark": "அருகிலுள்ள அடையாளம் என்ன?",
+        "ask_city": "இது எந்த நகரத்தில் உள்ளது?",
+        "ask_pin": "சரியான ஆறு இலக்க பின்கோடை அனுப்பவும்.",
+        "unserved": "இந்த பின்கோடுக்கு டெலிவரி இல்லை. வேறு முகவரியையும் பின்கோடையும் அனுப்பவும்.",
+        "pin_error": "பின்கோடைச் சரிபார்க்க முடியவில்லை. மீண்டும் அனுப்பவும்.",
+        "address_confirming": "இந்த டெலிவரி முகவரி சரியா? {address}. ஆம் என்று பதிலளிக்கவும் அல்லது திருத்தத்தை அனுப்பவும்.",
+        "address_pending": "முகவரி மாற்றம் இன்னும் உறுதியாகவில்லை. மீண்டும் முயற்சிக்க ஆம் என்று பதிலளிக்கவும்.",
+        "address_updated": "உங்கள் டெலிவரி முகவரி மாற்றப்பட்டது.",
         "morning": "காலை", "afternoon": "மதியம்", "evening": "மாலை",
         "CUSTOMER_NOT_REACHABLE": "டெலிவரி செய்ய வந்தபோது உங்களைத் தொடர்புகொள்ள முடியவில்லை.",
         "FUTURE_DELIVERY_REQUESTED": "பிறகு டெலிவரி செய்யும்படி கேட்டிருந்தீர்கள்.",
@@ -109,6 +145,6 @@ _COPY = {
 }
 
 
-def render(language: Language | None, key: str, *, day=None, slot=None) -> str:
+def render(language: Language | None, key: str, *, day=None, slot=None, address="") -> str:
     copy = _COPY[language or "en"]
-    return copy[key].format(day=day, slot=copy[slot] if slot else "")
+    return copy[key].format(day=day, slot=copy[slot] if slot else "", address=address)

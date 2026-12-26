@@ -120,6 +120,35 @@ class EvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.model_calls, 1)
         self.tms.assert_called_once()
 
+    async def test_address_correction_stays_local_and_writes_only_after_confirmation(self):
+        item = json.loads(ndr()[2])["data"][0]
+        item.update(reason_code="ADDRESS_ISSUE", address={"city": "Chennai"})
+        self.tms.return_value = (200, None, json.dumps({"data": [item]}).encode())
+        opened = await self.start()
+        self.assertIn("landmark", opened["messages"][0]["text"])
+        cid = opened["conversation_id"]
+        request = "முகவரி தவறு. B-4, Lake Road, Library அருகில், பின்கோடு 60002"
+        self.assertIn("ஆறு இலக்க", (await self.message(cid, request))[0]["text"])
+        await self.message(cid, "ஆம்")
+        self.tms.assert_called_once()
+        served = (200, None, b'{"pincode":"600020","valid":true,"serviceable":true}')
+        self.tms.side_effect = [served, served, (204, None, b"")]
+        prompt = (await self.message(cid, "மன்னிக்கவும், 600020"))[0]["text"]
+        self.assertIn("B-4, Lake Road, Library, Chennai 600020", prompt)
+        self.assertIn("ஆம்", prompt)
+        self.assertEqual(self.tms.call_args.args[:2], ("GET", "/pincodes/600020"))
+        self.assertEqual(self.tms.call_count, 2)
+        result = await self.message(cid, "ஆம், சரி")
+        self.assertIn("மாற்றப்பட்டது", result[0]["text"])
+        method, path, body, headers = self.tms.call_args.args
+        self.assertEqual((method, path), ("POST", "/shipments/TEST-A/address"))
+        self.assertEqual(json.loads(body), {
+            "line1": "B-4, Lake Road", "city": "Chennai", "landmark": "Library", "pincode": "600020",
+        })
+        self.assertIn("Idempotency-Key", headers)
+        self.assertEqual(await self.message(cid, "yes"), [])
+        self.assertEqual(self.model_calls, 0)
+
     async def test_contract_waits_for_the_confirmed_write(self):
         opened = await self.start()
         self.assertEqual(set(opened["messages"][0]), {"text"})

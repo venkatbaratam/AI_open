@@ -1,4 +1,4 @@
-"""Persist one rescheduling conversation per tenant and non-delivery report."""
+"""Persist one delivery conversation per tenant and non-delivery report."""
 
 import asyncio
 import re
@@ -12,24 +12,31 @@ from weakref import WeakValueDictionary
 import httpx
 from pydantic import BaseModel
 
+from app.address import AddressDraft
 from app.gemini import GeminiError, interpret_schedule, is_stop
 from app.languages import Language, language_choice, preferred_language, render, reply_language
-from app.tms import TMSClient, TMSError, ist_today, valid_reattempt_day
+from app.tms import PincodeError, TMSClient, TMSError, ist_today, valid_reattempt_day
 
 
 class State(BaseModel):
     language: Language | None = None
-    stage: Literal["collecting", "confirming", "pending", "booked",
+    stage: Literal["collecting", "confirming", "pending", "booked", "updated",
                    "opt_out_pending", "opted_out"] = "collecting"
+    address: AddressDraft | None = None
     day: date | None = None
     slot: Literal["morning", "afternoon", "evening"] | None = None
 
     def say(self, key: str) -> str:
-        return render(self.language, key, day=self.day, slot=self.slot)
+        return render(self.language, key, day=self.day, slot=self.slot,
+                      address=self.address.summary() if self.address else "")
 
     def prompt(self) -> str | None:
         if self.stage in ("opt_out_pending", "opted_out"):
             return None
+        if self.address:
+            if self.stage == "collecting":
+                return self.say(self.address.missing() or "ask_address")
+            return self.say(f"address_{self.stage}")
         if self.stage != "collecting":
             return self.say(self.stage)
         if self.day:
@@ -44,7 +51,7 @@ class State(BaseModel):
         parts = []
         if reason in ("CUSTOMER_NOT_REACHABLE", "FUTURE_DELIVERY_REQUESTED"):
             parts.append(self.say(reason))
-        parts.append(self.say("ask"))
+        parts.append(self.prompt())
         if self.language is None:
             parts.append("Reply in English, Hinglish, हिंदी or தமிழ்.")
         return " ".join(parts)
@@ -73,11 +80,12 @@ class RescheduleChat:
             """)
 
     def start(self, awb: str, ndr_id: str, *, language: str | None = None,
-              reason: str | None = None) -> tuple[str, str | None]:
+              reason: str | None = None, city: str = "") -> tuple[str, str | None]:
         """A repeated poll for the same NDR resumes its existing state."""
         if not awb.strip() or not ndr_id.strip():
             raise ValueError("Shipment and NDR identifiers are required.")
-        initial = State(language=preferred_language(language))
+        address = AddressDraft(city=city.strip()) if reason == "ADDRESS_ISSUE" else None
+        initial = State(language=preferred_language(language), address=address)
         with closing(sqlite3.connect(self.tms.db_path)) as db, db:
             db.execute("""
                 INSERT INTO conversations (id, scope, ndr_id, awb, state)
@@ -87,9 +95,14 @@ class RescheduleChat:
                 "SELECT id, awb, state FROM conversations WHERE scope=? AND ndr_id=?",
                 (self.tms.tenant_scope, ndr_id),
             ).fetchone()
-        if saved_awb != awb:
-            raise ValueError("Shipment mismatch for this NDR.")
-        return cid, State.model_validate_json(data).opening(reason)
+            if saved_awb != awb:
+                raise ValueError("Shipment mismatch for this NDR.")
+            state = State.model_validate_json(data)
+            # Older releases treated all new reports as reschedules.
+            if address and state.address is None and state.stage in ("collecting", "confirming"):
+                state = State(language=state.language or initial.language, address=address)
+                db.execute("UPDATE conversations SET state=? WHERE id=?", (state.model_dump_json(), cid))
+        return cid, state.opening(reason)
 
     def _read(self, cid: str):
         with closing(sqlite3.connect(self.tms.db_path)) as db:
@@ -119,7 +132,7 @@ class RescheduleChat:
                 stopped.stage = "opted_out"
                 await asyncio.to_thread(self._save, cid, stopped)
                 return stopped.say("stopped") if is_stop(text) else None
-            if state.stage == "booked":
+            if state.stage in ("booked", "updated"):
                 return None
 
             choice = language_choice(text)
@@ -128,11 +141,15 @@ class RescheduleChat:
             state.language = language
             answer = re.sub(r"[\s,!.।]+", " ", text.casefold()).strip()
             if answer in _YES and state.stage in ("confirming", "pending"):
+                if state.address:
+                    return await self._update_address(cid, awb, state)
                 return await self._book(cid, awb, state)
             if choice or state.stage == "pending" or answer in _YES:
                 if changed:
                     await asyncio.to_thread(self._save, cid, state)
                 return state.prompt()
+            if state.address:
+                return await self._collect_address(cid, state, text, answer in _NO)
             if answer in _NO:
                 await asyncio.to_thread(self._save, cid, State(language=language))
                 return state.say("declined")
@@ -160,6 +177,52 @@ class RescheduleChat:
             state.stage = "confirming" if state.day and state.slot else "collecting"
             await asyncio.to_thread(self._save, cid, state)
             return state.prompt()
+
+    async def _collect_address(self, cid: str, state: State, text: str, declined: bool) -> str:
+        draft = state.address
+        state.stage = "collecting"
+        error = None
+        if declined or not draft.collect(text):
+            # Don't leave a previous address confirmable after an unclear edit.
+            if declined or not draft.missing():
+                state.address = AddressDraft(city=draft.city)
+        elif not draft.missing():
+            try:
+                area = await asyncio.to_thread(self.tms.pincode, draft.pincode)
+            except TMSError:
+                draft.pincode = ""
+                error = "pin_error"
+            else:
+                if not area["valid"] or not area["serviceable"]:
+                    draft.pincode = ""
+                    error = "unserved" if area["valid"] else "ask_pin"
+                else:
+                    state.stage = "confirming"
+        await asyncio.to_thread(self._save, cid, state)
+        return state.say(error) if error else state.prompt()
+
+    async def _update_address(self, cid: str, awb: str, state: State) -> str:
+        retry = state.stage == "pending"
+        state.stage = "pending"
+        await asyncio.to_thread(self._save, cid, state)
+        try:
+            await asyncio.to_thread(
+                self.tms.update_address, awb, **state.address.model_dump(),
+                intent_id=f"{cid}:address",
+            )
+        except TMSError:
+            return state.prompt()
+        except PincodeError:
+            # The client's final serviceability check can change before confirmation.
+            if retry:
+                return state.say("review")
+            state.stage = "collecting"
+            state.address.pincode = ""
+            await asyncio.to_thread(self._save, cid, state)
+            return state.say("ask_pin")
+        state.stage = "updated"
+        await asyncio.to_thread(self._save, cid, state)
+        return state.prompt()
 
     async def _ask_new_day(self, cid: str, state: State) -> str:
         await asyncio.to_thread(self._save, cid, State(slot=state.slot, language=state.language))
